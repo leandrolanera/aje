@@ -86,6 +86,83 @@ test("estorno no cartão não vira gasto", () => {
   assert.equal(Core.gastoDaSemana(estado(), pg, "2026-11-18").gasto, 10000);
 });
 
+/* ---------- encargo do cartão ---------- */
+
+test("rotativo e juros não entram no gasto da semana", () => {
+  /* Encargo é consequência de decisão passada. Contá-lo torna o teto inútil
+     como freio: não existe "deixar de gastar" um juro já cobrado. */
+  const pg = [
+    compra({ valor: 5810, cat: "mer" }),
+    compra({ valor: 254042, desc: "Saldo em rotativo", cat: "car" }),
+    compra({ valor: 1234, desc: "Juros de atraso", cat: "car" })
+  ];
+  const r = Core.gastoDaSemana(estado([], 63500), pg, "2026-11-18");
+  assert.equal(r.gasto, 5810, "só a compra");
+  assert.equal(r.encargos, 255276, "o encargo vem à parte, não some");
+  assert.equal(r.estourou, false);
+});
+
+test("o par de rolagem do rotativo não vira gasto", () => {
+  /* A Pluggy manda `Saldo em rotativo` como débito e `Crédito de rotativo`
+     de valor idêntico anulando. Olhando só `tipo === "d"`, o contador somava
+     o débito e ignorava o crédito: R$ 5.080,84 de rolagem viraram "compras"
+     e um gasto real de R$ 677 apareceu como R$ 5.937. */
+  const pg = [
+    compra({ valor: 254042, desc: "Saldo em rotativo", cat: "car" }),
+    compra({ valor: 254042, desc: "Crédito de rotativo", tipo: "r", cat: "car" }),
+    compra({ valor: 254042, desc: "Saldo em atraso", cat: "car" }),
+    compra({ valor: 254042, desc: "Crédito de atraso", tipo: "r", cat: "car" }),
+    compra({ valor: 67735, cat: "mer" })
+  ];
+  const r = Core.gastoDaSemana(estado([], 63500), pg, "2026-11-18");
+  assert.equal(r.gasto, 67735, "a rolagem não é compra");
+  /* E nem vira aviso: o par se anula, então o encargo líquido é zero.
+     Somar só os débitos transformaria contabilidade em alarme falso. */
+  assert.equal(r.encargos, 0);
+});
+
+test("encargo é líquido: multa real sobrevive à rolagem", () => {
+  /* O caso de 27/11: pares de R$ 2.540,42 que se anulam mais uma multa de
+     R$ 51 que não tem par. Só a multa é dinheiro. */
+  const pg = [
+    compra({ valor: 254042, desc: "Saldo em rotativo", cat: "car" }),
+    compra({ valor: 254042, desc: "Crédito de rotativo", tipo: "r", cat: "car" }),
+    compra({ valor: 5100, desc: "Multa de atraso", cat: "car" })
+  ];
+  assert.equal(Core.gastoDaSemana(estado([], 63500), pg, "2026-11-18").encargos, 5100);
+});
+
+test("crédito maior que débito não vira encargo negativo", () => {
+  const pg = [
+    compra({ valor: 1000, desc: "Juros", cat: "car" }),
+    compra({ valor: 5000, desc: "Estorno de juros", tipo: "r", cat: "car" })
+  ];
+  assert.equal(Core.gastoDaSemana(estado([], 63500), pg, "2026-11-18").encargos, 0);
+});
+
+test("sem encargo, o campo vem zerado", () => {
+  const r = Core.gastoDaSemana(estado([], 63500), [compra({ valor: 5000 })], "2026-11-18");
+  assert.equal(r.encargos, 0);
+});
+
+test("o texto avisa do encargo sem somá-lo ao teto", () => {
+  const S = estado([{ id: "m0", data: "2026-11-01", desc: "marco", valor: 0,
+    tipo: "d", cat: "out", conta: "cc", ok: true }], 63500);
+  S.accounts[0].saldoInicial = 5000000;
+  const pg = [compra({ valor: 42000 }), compra({ valor: 526032, desc: "Saldo em rotativo", cat: "car" })];
+  const t = Core.resumoTexto(Core.resumoDiario(S, pg, "2026-11-18"));
+  assert.match(t, /R\$\s420,00 de R\$\s635,00 — restam R\$\s215,00/);
+  assert.match(t, /Atenção: R\$\s5\.260,32 de encargos do cartão nesta semana \(fora do teto\)\./);
+});
+
+test("sem encargo, nenhuma linha de encargo", () => {
+  const S = estado([{ id: "m0", data: "2026-11-01", desc: "marco", valor: 0,
+    tipo: "d", cat: "out", conta: "cc", ok: true }], 63500);
+  S.accounts[0].saldoInicial = 500000;
+  const t = Core.resumoTexto(Core.resumoDiario(S, [compra({ valor: 5000 })], "2026-11-18"));
+  assert.ok(!/encargos/.test(t));
+});
+
 /* ---------- parcelamento ---------- */
 
 test("parcela de compra antiga não é gasto desta semana", () => {

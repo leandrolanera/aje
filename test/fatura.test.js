@@ -327,7 +327,8 @@ test("as categorias vistas nos dados reais estão todas mapeadas", () => {
     "Tax on financial operations", "Food delivery", "Pharmacy", "Eating out",
     "Tickets", "Insurance", "Telecommunications", "Houseware", "Car rental",
     "Public transportation", "Clothing", "Late payment and overdraft costs",
-    "Bus tickets", "Interests charged", "Leisure", "Wellness and fitness"];
+    "Bus tickets", "Interests charged", "Leisure", "Wellness and fitness",
+    "Credit card fees", "Online shopping", "Transfer - PIX", "Bank fees"];
   const faltando = vistas.filter(c => !(c in a.PLUGGY_CAT_MAP));
   assert.deepEqual(faltando, [], "categorias reais fora do mapa");
 });

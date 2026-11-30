@@ -65,9 +65,11 @@ var Core = (function () {
     /* o que o cartão cobra por ser cartão — não é consumo */
     "Tax on financial operations": "car", "Interests charged": "car",
     "Late payment and overdraft costs": "car", "Loans and financing": "car",
+    "Bank fees": "car", "Credit card fees": "car",
     /* consumo sem categoria própria no app */
-    "Shopping": "out", "Clothing": "out", "Services": "out",
-    "Insurance": "out", "Transfers": "out"
+    "Shopping": "out", "Online shopping": "out", "Clothing": "out",
+    "Services": "out", "Insurance": "out", "Transfers": "out",
+    "Transfer - PIX": "out"
   };
   const mapCategory = c => PLUGGY_CAT_MAP[c] || "out";
 
@@ -332,8 +334,28 @@ var Core = (function () {
      `rep: "p"` tem semântica própria e fica fora desta regra. */
   const ehParcelaAntiga = t => !!t.imported && t.parcela > 1;
 
-  const ehCompraCartao = t => t.tipo === "d" && CONTAS_CARTAO.indexOf(t.conta) >= 0
+  /*
+   * O que o cartão cobra POR SER cartão: IOF, juros, multa, rotativo,
+   * renegociação. Não é consumo, e contar como consumo torna o teto inútil
+   * como freio — não existe "deixar de gastar" um juro já cobrado.
+   *
+   * O caso que escancarou: numa semana o rotativo voltou e a Pluggy mandou
+   * `Saldo em rotativo` e `Saldo em atraso` como DÉBITOS, com `Crédito de
+   * rotativo` e `Crédito de atraso` de valor idêntico anulando os dois. O
+   * contador olhava só `tipo === "d"`, somou os dois débitos e ignorou os
+   * créditos: R$ 5.080,84 de rolagem de dívida viraram "compras da semana",
+   * e um gasto real de R$ 677 apareceu como R$ 5.937.
+   *
+   * Eles não somem da mensagem — ganham linha própria. R$ 5.260 de encargo
+   * é a informação mais importante da semana, só não é um gasto que se
+   * possa cortar na semana seguinte.
+   */
+  const ehEncargoCartao = t => t.cat === "car";
+
+  const ehLancamentoDeCartao = t => t.tipo === "d" && CONTAS_CARTAO.indexOf(t.conta) >= 0
     && !t.pagamento && !t.isFatura && !ehParcelaAntiga(t);
+
+  const ehCompraCartao = t => ehLancamentoDeCartao(t) && !ehEncargoCartao(t);
 
   /*
    * Semana de segunda a domingo, e não janela móvel de sete dias: "quanto
@@ -353,10 +375,30 @@ var Core = (function () {
    * as duas linhas da mesma mensagem passaram a discordar).
    */
   function gastoNoPeriodo(S, pluggyTx, de, ate) {
-    const itens = everyTx(S, pluggyTx)
-      .filter(t => ehCompraCartao(t) && t.data >= de && t.data <= ate);
+    const soma = l => l.reduce((s, t) => s + t.valor, 0);
+    const noCartao = everyTx(S, pluggyTx).filter(t =>
+      CONTAS_CARTAO.indexOf(t.conta) >= 0 && t.data >= de && t.data <= ate
+      && !t.pagamento && !t.isFatura && !ehParcelaAntiga(t));
+
+    const itens = noCartao.filter(t => t.tipo === "d" && !ehEncargoCartao(t));
+    /*
+     * Encargo LÍQUIDO: débitos menos os créditos que os anulam.
+     *
+     * Rolar dívida gera pares de mesmo valor — `Saldo em rotativo` como
+     * débito e `Crédito de rotativo` como crédito. Somar só os débitos
+     * transforma R$ 176 de multa e juros reais em R$ 5.260 de alarme falso,
+     * e alarme falso é o que faz parar de ler o aviso.
+     *
+     * Limitação conhecida: a Pluggy classifica alguns créditos de
+     * fechamento como "Transfers" em vez de "Bank fees", então eles não
+     * entram neste encontro de contas e o líquido ainda sai um pouco acima
+     * do real. Melhor errar para cima num número que é aviso.
+     */
+    const encargos = Math.max(0,
+      soma(noCartao.filter(t => t.tipo === "d" && ehEncargoCartao(t)))
+      - soma(noCartao.filter(t => t.tipo === "r" && ehEncargoCartao(t))));
     const teto = S.tetoSemanal || 0;
-    const gasto = itens.reduce((s, t) => s + t.valor, 0);
+    const gasto = soma(itens);
     /*
      * Parcelamento aberto no período. Fica fora do `gasto` — lá entra só a
      * primeira parcela, que é o impacto no caixa — e vira aviso próprio,
@@ -371,7 +413,7 @@ var Core = (function () {
       .filter(t => t.parcela === 1 && t.total > 1)
       .map(t => ({ desc: t.desc, parcelas: t.total, parcela: t.valor, total: t.valor * t.total }));
     return {
-      de, ate, gasto, teto, compras: itens.length, parcelamentos, itens,
+      de, ate, gasto, teto, encargos, compras: itens.length, parcelamentos, itens,
       resta: teto ? teto - gasto : null,
       estourou: teto ? gasto > teto : false
     };
@@ -536,6 +578,12 @@ var Core = (function () {
          não diz se a coisa melhorou. */
       linhas.push("• " + f.compras + " compras, " + money(f.porDia) + "/dia"
         + " · semana anterior: " + money(f.gastoAnterior));
+      /* Fora do teto, mas em destaque: é o custo de ter financiado, e
+         costuma ser maior que tudo que se gastou comprando. */
+      if (f.encargos) {
+        linhas.push("• Encargos do cartão: " + money(f.encargos)
+          + " — juros, rotativo ou atraso, fora do teto.");
+      }
       for (const p of f.parcelamentos.slice(0, 2)) {
         linhas.push("• Parcelamento aberto: " + p.desc + " em " + p.parcelas
           + "× (" + money(p.total) + ")");
@@ -567,6 +615,13 @@ var Core = (function () {
       /* Parcelar é o que torna a dívida perpétua, então o aviso vem logo
          depois do contador — e mostra o compromisso inteiro, não a parcela,
          porque é o total que a decisão de parcelar realmente custou. */
+      /* No dia a dia o encargo também aparece, porque é dinheiro saindo que
+         o teto não mostra — e porque rotativo que volta precisa ser visto no
+         dia, não só no fechamento de segunda. */
+      if (s.encargos) {
+        linhas.push("Atenção: " + money(s.encargos)
+          + " de encargos do cartão nesta semana (fora do teto).");
+      }
       for (const p of s.parcelamentos.slice(0, 2)) {
         linhas.push("Atenção: parcelamento novo — " + p.desc + " em " + p.parcelas
           + "× (" + money(p.total) + " no total).");
