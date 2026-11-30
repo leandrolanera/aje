@@ -136,6 +136,23 @@ test("parcelamento aberto na semana aparece no fechamento", () => {
   assert.match(t, /• Parcelamento aberto: Tabacaria em 3× \(R\$\s517,41\)/);
 });
 
+test("encargo fica fora do total e ganha linha própria", () => {
+  /* O caso real de 23–29/11: R$ 5.260,32 de rotativo e atraso faziam um
+     gasto de R$ 677,35 aparecer como R$ 5.937,67. */
+  const pg = [
+    compra({ data: "2026-11-18", valor: 67735, cat: "mer" }),
+    compra({ data: "2026-11-20", valor: 526032, desc: "Saldo em rotativo", cat: "car" })
+  ];
+  const r = Core.fechamentoSemana(estado(63500), pg, SEGUNDA);
+  assert.equal(r.gasto, 67735);
+  assert.equal(r.encargos, 526032);
+  assert.deepEqual(r.categorias.map(c => c.nome), ["Mercado"], "encargo não entra na quebra");
+
+  const t = Core.resumoTexto(Core.resumoDiario(estado(63500), pg, SEGUNDA));
+  assert.match(t, /R\$\s677,35 de R\$\s635,00 — estourou R\$\s42,35\./);
+  assert.match(t, /• Encargos do cartão: R\$\s5\.260,32 — juros, rotativo ou atraso, fora do teto\./);
+});
+
 test("fora de segunda, o texto não traz fechamento", () => {
   const pg = [compra({ data: "2026-11-18", valor: 40000 })];
   const t = Core.resumoTexto(Core.resumoDiario(estado(63500), pg, "2026-11-25"));
