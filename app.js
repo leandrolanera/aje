@@ -382,7 +382,7 @@ function viewGeral(){
       ainda muda uma decisão hoje. Os outros três descrevem o mês, que já
       aconteceu ou já está contratado. Só aparece com teto definido — sem
       teto não há o que comparar, e um número solto viraria ruído. */
-   +(sem.teto?'<div class="kpi"><span class="l">Semana no cartão</span><span class="v '+(sem.estourou?"neg":"")+'">'+money(sem.gasto)+'</span><span class="s">'+(sem.estourou?"estourou "+money(-sem.resta):"restam "+money(sem.resta)+" de "+money(sem.teto))+'</span><div class="bar"><b style="width:'+pct(sem.gasto,sem.teto)+'%;background:var(--sai-tinta)"></b></div></div>':"")
+   +(sem.teto?'<div class="kpi"><span class="l">Consumo da semana</span><span class="v '+(sem.estourou?"neg":"")+'">'+money(sem.gasto)+'</span><span class="s">'+(sem.estourou?"estourou "+money(-sem.resta):"restam "+money(sem.resta)+" de "+money(sem.teto))+'</span><div class="bar"><b style="width:'+pct(sem.gasto,sem.teto)+'%;background:var(--sai-tinta)"></b></div></div>':"")
    +'<div class="kpi"><span class="l">Receitas do mês</span><span class="v pos">'+money(rr)+'</span><span class="s">de '+money(rp)+' previstos</span><div class="bar"><b style="width:'+pct(rr,rp)+'%;background:var(--entra-tinta)"></b></div></div>'
    +'<div class="kpi"><span class="l">Despesas do mês</span><span class="v neg">'+money(dr)+'</span><span class="s">de '+money(dp)+' previstas</span><div class="bar"><b style="width:'+pct(dr,dp)+'%;background:var(--sai-tinta)"></b></div></div>'
    +'<div class="kpi"><span class="l">Sobra prevista</span><span class="v '+(rp-dp<0?"neg":"pos")+'">'+(rp-dp>=0?"+":"−")+money(Math.abs(rp-dp))+'</span><span class="s">Receitas menos despesas de '+MES[cur.m]+'</span></div></section>';

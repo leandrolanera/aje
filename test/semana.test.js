@@ -1,11 +1,16 @@
 "use strict";
 /*
- * Contador semanal: quanto já foi gasto no cartão nesta semana.
+ * Contador semanal: quanto já foi consumido nesta semana, em qualquer meio
+ * de pagamento.
  *
- * Existe porque comprar só no crédito esconde o custo — ele aparece na fatura
- * 20 a 50 dias depois, quando a decisão já não tem volta. O caso que define o
+ * Existe porque comprar no crédito esconde o custo — ele aparece na fatura 20
+ * a 50 dias depois, quando a decisão já não tem volta. O caso que define o
  * desenho é o do fim de semana em que o teto foi estourado e só se soube dois
  * dias depois, conferindo o extrato.
+ *
+ * Mediu só cartão por um tempo, porque a premissa era comprar só no crédito.
+ * Metade do consumo saía por pix, e os testes de "consumo fora do cartão"
+ * abaixo existem para que a premissa não volte sem ninguém notar.
  */
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -331,7 +336,7 @@ test("o período aparece mesmo sem teto configurado", () => {
   const S = estado([{ id: "m0", data: "2026-11-01", desc: "marco", valor: 0,
     tipo: "d", cat: "out", conta: "cc", ok: true }]);
   const t = Core.resumoTexto(Core.resumoDiario(S, [compra({ valor: 5000 })], "2026-11-18"));
-  assert.match(t, /Semana \(16\/11 a 22\/11\): R\$\s50,00 no cartão\./);
+  assert.match(t, /Semana \(16\/11 a 22\/11\): R\$\s50,00 de consumo\./);
 });
 
 test("com teto, o texto não traz um segundo orçamento semanal", () => {
