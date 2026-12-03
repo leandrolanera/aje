@@ -618,7 +618,7 @@ var Core = (function () {
       linhas.push(f.teto
         ? money(f.gasto) + " de " + money(f.teto) + " — "
           + (f.estourou ? "estourou " + money(-f.resta) : "sobraram " + money(f.resta)) + "."
-        : money(f.gasto) + " no cartão.");
+        : money(f.gasto) + " de consumo.");
       if (f.categorias.length) {
         linhas.push("• " + f.categorias.map(c => c.nome + " " + money(c.valor)).join(" · "));
       }
@@ -658,7 +658,7 @@ var Core = (function () {
       linhas.push(s.teto
         ? periodo + money(s.gasto) + " de " + money(s.teto) + " — "
           + (s.estourou ? "estourou " + money(-s.resta) : "restam " + money(s.resta)) + "."
-        : periodo + money(s.gasto) + " no cartão.");
+        : periodo + money(s.gasto) + " de consumo.");
 
       /* Parcelar é o que torna a dívida perpétua, então o aviso vem logo
          depois do contador — e mostra o compromisso inteiro, não a parcela,
