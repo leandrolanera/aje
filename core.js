@@ -301,20 +301,20 @@ var Core = (function () {
   /* ---------- contador semanal ---------- */
 
   /*
-   * Quanto já foi gasto no cartão nesta semana.
+   * Quanto já foi consumido nesta semana — cartão, pix e débito.
    *
-   * Existe porque comprar só no crédito esconde o custo: ele aparece na
-   * fatura 20 a 50 dias depois, quando a decisão já não tem volta. O
-   * contador traz o número para o dia da decisão, que é o único em que ele
-   * ainda muda alguma coisa.
+   * Existe porque comprar no crédito esconde o custo: ele aparece na fatura
+   * 20 a 50 dias depois, quando a decisão já não tem volta. O contador traz
+   * o número para o dia da decisão, que é o único em que ele ainda muda
+   * alguma coisa. O pix não tem essa defasagem, mas conta no mesmo teto:
+   * quem decide o fim de semana decide o total, não o meio de pagamento.
    *
    * Mede COMPRA, não fatura. Pagar a fatura não é gastar — as compras já
    * foram contadas no dia de cada uma, e somar a liquidação dobraria tudo.
-   * É a mesma regra do `gastos` do resumo diário.
    */
 
-  /* Contas de cartão que o contador mede. Hoje só o Nubank, que é por onde
-     passa todo o consumo. Entrando outro cartão sincronizado, é aqui. */
+  /* Contas de cartão. Hoje só o Nubank, o único sincronizado. Entrando
+     outro, é aqui. */
   const CONTAS_CARTAO = ["nubank"];
 
   /*
@@ -352,10 +352,44 @@ var Core = (function () {
    */
   const ehEncargoCartao = t => t.cat === "car";
 
-  const ehLancamentoDeCartao = t => t.tipo === "d" && CONTAS_CARTAO.indexOf(t.conta) >= 0
-    && !t.pagamento && !t.isFatura && !ehParcelaAntiga(t);
+  /*
+   * Conta fixa: tem recorrência mensal. AP, condomínio, luz, internet, IP TV
+   * e o empréstimo do AP são `rep: "m"`; gasto avulso não é.
+   *
+   * Fica fora do teto porque tem orçamento próprio — o teto mede o que se
+   * decide gastar na semana, e não existe "deixar de pagar o condomínio".
+   */
+  const ehContaFixa = t => t.rep === "m";
 
-  const ehCompraCartao = t => ehLancamentoDeCartao(t) && !ehEncargoCartao(t);
+  /*
+   * Pagamento de fatura lançado à mão, de qualquer cartão. A convenção do
+   * app nomeia os três — "Fatura Nubank", "Fatura Santander", "Fatura
+   * Master" —, e pela descrição funciona onde a categoria falha: as faturas
+   * manuais foram lançadas ora em "Moradia", ora em "Cartão de crédito".
+   *
+   * Não é consumo: as compras já foram contadas no dia de cada uma.
+   *
+   * A palavra vale em qualquer posição, não só no começo: errar aqui deixa
+   * passar R$ 5 mil para dentro de um teto de R$ 635, enquanto um gasto
+   * chamado "fatura" que não seja pagamento de cartão não existe no
+   * histórico. O limite de palavra preserva "Faturamento".
+   */
+  const ehPagamentoDeFatura = t => /\bfatura\b/i.test(t.desc || "");
+
+  /*
+   * CONSUMO: o que o teto mede, em qualquer meio de pagamento.
+   *
+   * Era só cartão, porque a premissa era comprar só no crédito. Duas semanas
+   * de pix e débito derrubaram a premissa: R$ 1.150 de gasto real com o
+   * contador marcando R$ 0,00 numa delas. Um teto que ignora metade do
+   * consumo não freia nada.
+   *
+   * Fica de fora o que não é decisão da semana: conta fixa, pagamento de
+   * fatura, encargo do cartão e parcela de compra antiga.
+   */
+  const ehConsumo = t => t.tipo === "d"
+    && !t.pagamento && !t.isFatura && !ehParcelaAntiga(t)
+    && !ehEncargoCartao(t) && !ehContaFixa(t) && !ehPagamentoDeFatura(t);
 
   /*
    * Semana de segunda a domingo, e não janela móvel de sete dias: "quanto
@@ -368,19 +402,24 @@ var Core = (function () {
   }
 
   /*
-   * A primitiva: gasto no cartão num intervalo qualquer. O contador da
-   * semana corrente e o fechamento da semana encerrada são o mesmo cálculo
-   * em datas diferentes — duas implementações divergiriam na primeira regra
-   * nova (foi o que aconteceu entre o "ontem você gastou" e o contador, e
-   * as duas linhas da mesma mensagem passaram a discordar).
+   * A primitiva: consumo num intervalo qualquer, em qualquer meio de
+   * pagamento. O contador da semana corrente e o fechamento da semana
+   * encerrada são o mesmo cálculo em datas diferentes — duas implementações
+   * divergiriam na primeira regra nova (foi o que aconteceu entre o "ontem
+   * você gastou" e o contador, e as duas linhas da mesma mensagem passaram
+   * a discordar).
    */
   function gastoNoPeriodo(S, pluggyTx, de, ate) {
     const soma = l => l.reduce((s, t) => s + t.valor, 0);
-    const noCartao = everyTx(S, pluggyTx).filter(t =>
-      CONTAS_CARTAO.indexOf(t.conta) >= 0 && t.data >= de && t.data <= ate
-      && !t.pagamento && !t.isFatura && !ehParcelaAntiga(t));
+    const doPeriodo = everyTx(S, pluggyTx).filter(t => t.data >= de && t.data <= ate);
+    /* O encargo só existe no cartão, então o encontro de contas fica
+       restrito a ele — crédito na conta corrente é salário ou estorno, e
+       abater encargo com salário não faria sentido nenhum. */
+    const noCartao = doPeriodo.filter(t =>
+      CONTAS_CARTAO.indexOf(t.conta) >= 0 && !t.pagamento && !t.isFatura
+      && !ehParcelaAntiga(t));
 
-    const itens = noCartao.filter(t => t.tipo === "d" && !ehEncargoCartao(t));
+    const itens = doPeriodo.filter(ehConsumo);
     /*
      * Encargo LÍQUIDO: débitos menos os créditos que os anulam.
      *
@@ -668,7 +707,8 @@ var Core = (function () {
     everyTx, inicioControle, ehPagamentoFatura, faturasAtivas, mesesComFatura,
     substituidas, allTx, txs,
     opening, balanceBefore, realNow, monthSeries,
-    CONTAS_CARTAO, ehCompraCartao, semanaDe, gastoNoPeriodo, gastoDaSemana,
+    CONTAS_CARTAO, ehConsumo, ehContaFixa, ehPagamentoDeFatura,
+    semanaDe, gastoNoPeriodo, gastoDaSemana,
     fechamentoSemana,
     resumoDiario, resumoTexto
   };
