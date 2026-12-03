@@ -111,6 +111,38 @@ test("pagamento de fatura de qualquer cartão fica de fora", () => {
   assert.equal(Core.gastoDaSemana(S, [], "2026-11-18").gasto, 0);
 });
 
+test("parcela de empréstimo não é consumo, mesmo lançada solta", () => {
+  /* As 12 parcelas do empréstimo do Nubank foram lançadas uma a uma, sem
+     `rep` e sem `parcela`: para a estrutura são compras avulsas. Sem a regra
+     pela descrição, todo dia 20 apareceria com R$ 549,24 de consumo que não
+     existe — 86% do teto da semana. */
+  const S = estado([
+    { id: "m1", data: SEG, desc: "Parcela empréstimo 1/12", valor: 54924, tipo: "d", cat: "orc", conta: "cc", ok: false },
+    { id: "m2", data: SEG, desc: "Emprestimo AP", valor: 36500, tipo: "d", cat: "mor", conta: "cc", ok: true, rep: "p", parcela: 2, total: 5 },
+    { id: "m3", data: SEG, desc: "Financiamento do carro", valor: 90000, tipo: "d", cat: "out", conta: "cc", ok: true }
+  ], 63500);
+  assert.equal(Core.gastoDaSemana(S, [], "2026-11-18").gasto, 0);
+});
+
+test("tomar empréstimo é receita, não abate nada", () => {
+  const S = estado([
+    { id: "m1", data: SEG, desc: "Empréstimo", valor: 500000, tipo: "r", cat: "orc", conta: "cc", ok: true },
+    { id: "m2", data: SEG, desc: "Mercado", valor: 8000, tipo: "d", cat: "out", conta: "cc", ok: true }
+  ], 63500);
+  assert.equal(Core.gastoDaSemana(S, [], "2026-11-18").gasto, 8000);
+});
+
+test("série manual parcelada: a primeira conta, as seguintes não", () => {
+  /* Mesma regra da parcela do cartão, e pela mesma razão: "2 de 5" quer
+     dizer que a decisão foi tomada numa semana que já passou. A regra era
+     restrita ao cartão e deixava a série manual passar inteira. */
+  const primeira = { id: "m1", data: SEG, desc: "Sofá", valor: 40000, tipo: "d",
+    cat: "out", conta: "cc", ok: true, rep: "p", parcela: 1, total: 5 };
+  const terceira = Object.assign({}, primeira, { id: "m2", parcela: 3 });
+  assert.equal(Core.gastoDaSemana(estado([primeira], 63500), [], "2026-11-18").gasto, 40000);
+  assert.equal(Core.gastoDaSemana(estado([terceira], 63500), [], "2026-11-18").gasto, 0);
+});
+
 test('"Faturamento" não é pagamento de fatura', () => {
   /* O limite de palavra é o que separa os dois. Sem ele, qualquer descrição
      que comece com essas sete letras escaparia do teto. */

@@ -329,10 +329,12 @@ var Core = (function () {
    * impacto real no caixa do mês. O compromisso TOTAL vira aviso à parte —
    * ver `parcelamentos` abaixo.
    */
-  /* Só o que vem do cartão: a Pluggy data a parcela futura no mês em que ela
-     será cobrada, e é daí que nasce a confusão. Lançamento manual com
-     `rep: "p"` tem semântica própria e fica fora desta regra. */
-  const ehParcelaAntiga = t => !!t.imported && t.parcela > 1;
+  /* Vale para o cartão e para a série manual criada com `rep: "p"`: nos dois
+     casos "parcela 2 de 5" quer dizer que a decisão foi tomada numa semana
+     que já passou. A regra era restrita ao cartão, e com pix e débito dentro
+     do teto isso deixava a parcela do empréstimo do AP entrar como consumo
+     — R$ 365 na semana de 16–22/11. */
+  const ehParcelaAntiga = t => t.parcela > 1;
 
   /*
    * O que o cartão cobra POR SER cartão: IOF, juros, multa, rotativo,
@@ -353,8 +355,8 @@ var Core = (function () {
   const ehEncargoCartao = t => t.cat === "car";
 
   /*
-   * Conta fixa: tem recorrência mensal. AP, condomínio, luz, internet, IP TV
-   * e o empréstimo do AP são `rep: "m"`; gasto avulso não é.
+   * Conta fixa: tem recorrência mensal. AP, condomínio, luz, internet e
+   * IP TV são `rep: "m"`; gasto avulso não é.
    *
    * Fica fora do teto porque tem orçamento próprio — o teto mede o que se
    * decide gastar na semana, e não existe "deixar de pagar o condomínio".
@@ -362,19 +364,26 @@ var Core = (function () {
   const ehContaFixa = t => t.rep === "m";
 
   /*
-   * Pagamento de fatura lançado à mão, de qualquer cartão. A convenção do
-   * app nomeia os três — "Fatura Nubank", "Fatura Santander", "Fatura
-   * Master" —, e pela descrição funciona onde a categoria falha: as faturas
-   * manuais foram lançadas ora em "Moradia", ora em "Cartão de crédito".
+   * SERVIÇO DE DÍVIDA: pagar fatura de cartão, parcela de empréstimo ou de
+   * financiamento. Dinheiro de compromisso assumido antes, não de consumo
+   * desta semana — e as compras que geraram a fatura já foram contadas no
+   * dia de cada uma.
    *
-   * Não é consumo: as compras já foram contadas no dia de cada uma.
+   * Vai pela descrição porque a estrutura não distingue. A categoria não
+   * serve: as faturas manuais foram lançadas ora em "Moradia", ora em
+   * "Cartão de crédito", e as parcelas do empréstimo em "Outras receitas".
+   * E as 12 parcelas do empréstimo do Nubank foram lançadas uma a uma, sem
+   * `rep` e sem `parcela` — para a estrutura são compras avulsas, e sem esta
+   * regra o dia 20 de cada mês apareceria com R$ 549,24 de consumo que não
+   * existe, 86% do teto da semana.
    *
-   * A palavra vale em qualquer posição, não só no começo: errar aqui deixa
-   * passar R$ 5 mil para dentro de um teto de R$ 635, enquanto um gasto
-   * chamado "fatura" que não seja pagamento de cartão não existe no
-   * histórico. O limite de palavra preserva "Faturamento".
+   * A palavra vale em qualquer posição: errar aqui joga R$ 5 mil para dentro
+   * de um teto de R$ 635, enquanto um consumo chamado "fatura" ou
+   * "empréstimo" não existe no histórico. O limite de palavra preserva
+   * "Faturamento".
    */
-  const ehPagamentoDeFatura = t => /\bfatura\b/i.test(t.desc || "");
+  const ehServicoDeDivida = t =>
+    /\b(fatura|empr[eé]stimo|emprestimos?|financiamento)\b/i.test(t.desc || "");
 
   /*
    * CONSUMO: o que o teto mede, em qualquer meio de pagamento.
@@ -384,12 +393,12 @@ var Core = (function () {
    * contador marcando R$ 0,00 numa delas. Um teto que ignora metade do
    * consumo não freia nada.
    *
-   * Fica de fora o que não é decisão da semana: conta fixa, pagamento de
-   * fatura, encargo do cartão e parcela de compra antiga.
+   * Fica de fora o que não é decisão da semana: conta fixa, serviço de
+   * dívida, encargo do cartão e parcela de compra antiga.
    */
   const ehConsumo = t => t.tipo === "d"
     && !t.pagamento && !t.isFatura && !ehParcelaAntiga(t)
-    && !ehEncargoCartao(t) && !ehContaFixa(t) && !ehPagamentoDeFatura(t);
+    && !ehEncargoCartao(t) && !ehContaFixa(t) && !ehServicoDeDivida(t);
 
   /*
    * Semana de segunda a domingo, e não janela móvel de sete dias: "quanto
@@ -707,7 +716,7 @@ var Core = (function () {
     everyTx, inicioControle, ehPagamentoFatura, faturasAtivas, mesesComFatura,
     substituidas, allTx, txs,
     opening, balanceBefore, realNow, monthSeries,
-    CONTAS_CARTAO, ehConsumo, ehContaFixa, ehPagamentoDeFatura,
+    CONTAS_CARTAO, ehConsumo, ehContaFixa, ehServicoDeDivida,
     semanaDe, gastoNoPeriodo, gastoDaSemana,
     fechamentoSemana,
     resumoDiario, resumoTexto
