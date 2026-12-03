@@ -71,14 +71,70 @@ test("pagar a fatura não é gastar", () => {
   assert.equal(Core.gastoDaSemana(S, pg, "2026-11-18").gasto, 5000);
 });
 
-test("conta fixa da conta corrente não entra", () => {
-  /* O teto é de consumo no cartão. AP, condomínio e luz saem da conta
-     corrente e têm orçamento próprio — contá-los tornaria o teto inútil. */
+test("conta fixa não entra, e é a recorrência que a identifica", () => {
+  /* AP, condomínio e luz têm orçamento próprio — contá-los tornaria o teto
+     inútil. O sinal é `rep: "m"`: não existe "deixar de pagar o condomínio"
+     numa semana apertada, então não é decisão que o teto governe. */
   const S = estado([
-    { id: "m1", data: SEG, desc: "AP", valor: 180000, tipo: "d", cat: "mor", conta: "cc", ok: true },
-    { id: "m2", data: SEG, desc: "Condomínio", valor: 60000, tipo: "d", cat: "mor", conta: "cc", ok: true }
+    { id: "m1", data: SEG, desc: "AP", valor: 180000, tipo: "d", cat: "mor", conta: "cc", ok: true, rep: "m" },
+    { id: "m2", data: SEG, desc: "Condomínio", valor: 60000, tipo: "d", cat: "mor", conta: "cc", ok: true, rep: "m" }
   ]);
   assert.equal(Core.gastoDaSemana(S, [], "2026-11-18").gasto, 0);
+});
+
+/* ---------- consumo fora do cartão ---------- */
+
+test("pix e débito contam no teto", () => {
+  /* A premissa de comprar só no crédito caiu: em duas semanas foram
+     R$ 1.150 em pix e débito, com o contador marcando R$ 0,00 numa delas.
+     Teto que ignora metade do consumo não freia nada. */
+  const S = estado([
+    { id: "m1", data: SEG, desc: "Weed", valor: 66000, tipo: "d", cat: "sau", conta: "cc", ok: true },
+    { id: "m2", data: "2026-11-18", desc: "Faxina", valor: 19000, tipo: "d", cat: "mor", conta: "cc", ok: true }
+  ], 63500);
+  const r = Core.gastoDaSemana(S, [compra({ valor: 5000 })], "2026-11-18");
+  assert.equal(r.gasto, 90000, "cartão mais conta corrente");
+  assert.equal(r.compras, 3);
+  assert.equal(r.estourou, true);
+});
+
+test("pagamento de fatura de qualquer cartão fica de fora", () => {
+  /* Pela descrição, não pela categoria: as faturas manuais foram lançadas
+     ora em "Moradia", ora em "Cartão de crédito". */
+  const S = estado([
+    { id: "m1", data: SEG, desc: "Fatura Santander", valor: 533000, tipo: "d", cat: "mor", conta: "cc", ok: true },
+    { id: "m2", data: SEG, desc: "Fatura Nubank", valor: 66000, tipo: "d", cat: "car", conta: "cc", ok: true },
+    { id: "m3", data: SEG, desc: "Fatura Master", valor: 288000, tipo: "d", cat: "car", conta: "cc", ok: true },
+    { id: "m4", data: SEG, desc: "Fatura Santader", valor: 533000, tipo: "d", cat: "mor", conta: "cc", ok: true },
+    { id: "m5", data: SEG, desc: "Pagamento fatura Santander", valor: 380000, tipo: "d", cat: "mor", conta: "cc", ok: true }
+  ], 63500);
+  assert.equal(Core.gastoDaSemana(S, [], "2026-11-18").gasto, 0);
+});
+
+test('"Faturamento" não é pagamento de fatura', () => {
+  /* O limite de palavra é o que separa os dois. Sem ele, qualquer descrição
+     que comece com essas sete letras escaparia do teto. */
+  const S = estado([
+    { id: "m1", data: SEG, desc: "Faturamento do mês", valor: 12000, tipo: "d", cat: "out", conta: "cc", ok: true }
+  ], 63500);
+  assert.equal(Core.gastoDaSemana(S, [], "2026-11-18").gasto, 12000);
+});
+
+test("receita na conta corrente não vira gasto", () => {
+  const S = estado([
+    { id: "m1", data: SEG, desc: "Salário", valor: 420000, tipo: "r", cat: "sal", conta: "cc", ok: true }
+  ], 63500);
+  assert.equal(Core.gastoDaSemana(S, [], "2026-11-18").gasto, 0);
+});
+
+test("salário não abate encargo do cartão", () => {
+  /* O encontro de contas do encargo é restrito ao cartão. Se pegasse
+     crédito da conta corrente, um salário zeraria o aviso de rotativo. */
+  const S = estado([
+    { id: "m1", data: SEG, desc: "Salário", valor: 420000, tipo: "r", cat: "sal", conta: "cc", ok: true }
+  ], 63500);
+  const pg = [compra({ valor: 5100, desc: "Multa de atraso", cat: "car" })];
+  assert.equal(Core.gastoDaSemana(S, pg, "2026-11-18").encargos, 5100);
 });
 
 test("estorno no cartão não vira gasto", () => {
