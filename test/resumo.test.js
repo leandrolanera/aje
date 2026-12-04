@@ -53,6 +53,41 @@ test("conta a compra do dia dela, não o agregado da fatura", () => {
   assert.equal(Core.resumoDiario(S, pg, "2026-10-25").gastos, 0, "no dia 25 não há gasto de ontem");
 });
 
+test("conta fixa e dívida não entram no gasto de ontem", () => {
+  /* O ensaio da segunda 21/12 pegou isto: o fechamento da semana dava
+     R$ 125,00 e logo abaixo vinha "Ontem você gastou R$ 2.349,24" — sendo
+     que o dia 20 está DENTRO daquela semana. Eram o AP e a parcela do
+     empréstimo. Duas linhas da mesma mensagem se contradizendo fazem
+     duvidar das duas. */
+  const S = estado([
+    manual({ data: "2026-10-14", desc: "AP", valor: 180000, rep: "m" }),
+    manual({ data: "2026-10-14", desc: "Parcela empréstimo 1/12", valor: 54924 }),
+    manual({ data: "2026-10-14", desc: "Mercado", valor: 12500 })
+  ]);
+  const r = Core.resumoDiario(S, [], "2026-10-15");
+  assert.equal(r.gastos, 12500, "só o consumo");
+  assert.deepEqual(r.itens.map(i => i.desc), ["Mercado"]);
+  assert.equal(r.foraDoTeto, 234924, "o que saiu da conta sem ser consumo");
+});
+
+test("o que saiu fora do teto ganha linha própria, não some", () => {
+  /* Omitir R$ 2.349 que saíram da conta seria o erro oposto: a mensagem
+     passaria a mentir por omissão em vez de por contradição. */
+  const S = estado([
+    manual({ data: "2026-10-14", desc: "AP", valor: 180000, rep: "m" }),
+    manual({ data: "2026-10-14", desc: "Mercado", valor: 12500 })
+  ]);
+  const t = Core.resumoTexto(Core.resumoDiario(S, [], "2026-10-15"));
+  assert.match(t, /Ontem você gastou R\$\s125,00\./);
+  assert.match(t, /• Fora do teto: R\$\s1\.800,00 em contas fixas e dívida\./);
+});
+
+test("sem nada fora do teto, a linha não aparece", () => {
+  const S = estado([manual({ data: "2026-10-14", desc: "Mercado", valor: 12500 })]);
+  const t = Core.resumoTexto(Core.resumoDiario(S, [], "2026-10-15"));
+  assert.ok(!/Fora do teto/.test(t), "linha vazia é ruído");
+});
+
 test("parcela de compra antiga não entra no gasto de ontem", () => {
   /* Mesma regra do contador semanal: a 10/12 chega datada de hoje porque é
      quando é cobrada, mas o compromisso é antigo. Duas regras diferentes
@@ -316,9 +351,11 @@ test("o texto nomeia o fim da janela, não 'o fim do mês'", () => {
   assert.match(t, /por semana até 30\/11/);
 });
 
-test("o texto avisa quando não houve gasto", () => {
+test("o texto avisa quando não houve consumo", () => {
+  /* "Gasto" seria impreciso num dia em que o AP saiu da conta: dinheiro
+     saiu, consumo é que não houve. A palavra acompanha a do contador. */
   const t = Core.resumoTexto(Core.resumoDiario(estado([manual({ data: "2026-01-01" })]), [], "2026-10-15"));
-  assert.match(t, /não houve gasto/i);
+  assert.match(t, /não houve consumo/i);
 });
 
 test("o texto troca o orçamento pelo aviso quando o saldo fica negativo", () => {

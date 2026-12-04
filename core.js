@@ -552,8 +552,24 @@ var Core = (function () {
     const doDia = everyTx(S, pluggyTx).filter(t => t.data === ontem && t.tipo === "d"
       && !t.pagamento && !ehParcelaAntiga(t)
       && !(ehPagamentoFatura(t) && cobertos[t.data.slice(0, 7)]));
-    const gastos = doDia.reduce((s, t) => s + t.valor, 0);
-    const itens = doDia.slice().sort((a, b) => b.valor - a.valor)
+
+    /*
+     * "Ontem" mede CONSUMO, igual ao contador — não o caixa do dia.
+     *
+     * Media o caixa, e isso fazia a mensagem se contradizer. No ensaio de
+     * segunda 21/12: o fechamento da semana dava R$ 125,00 e três linhas
+     * abaixo vinha "Ontem você gastou R$ 2.349,24", sendo que o dia 20 está
+     * DENTRO daquela semana. Eram o AP e a parcela do empréstimo. Quem lê
+     * faz a conta, vê que não bate e passa a duvidar dos dois números.
+     *
+     * O dinheiro que saiu não some: vira linha própria, rotulada, porque
+     * conta fixa e parcela também são fato do dia — só não são decisão
+     * que o teto governe.
+     */
+    const consumoDoDia = doDia.filter(ehConsumo);
+    const gastos = consumoDoDia.reduce((s, t) => s + t.valor, 0);
+    const foraDoTeto = doDia.filter(t => !ehConsumo(t)).reduce((s, t) => s + t.valor, 0);
+    const itens = consumoDoDia.slice().sort((a, b) => b.valor - a.valor)
       .map(t => ({ desc: t.desc, valor: t.valor, cat: t.cat, importado: !!t.imported }));
 
     const d = parse(hoje), ser = monthSeries(S, pluggyTx, d.getFullYear(), d.getMonth(), "all");
@@ -587,7 +603,7 @@ var Core = (function () {
     const vermelho = menor.proj < 0;
 
     return {
-      hoje, ontem, gastos, itens,
+      hoje, ontem, gastos, itens, foraDoTeto,
       menorSaldo: menor.proj,
       menorSaldoEm: menor.key,
       saldoFimDoMes: ser.days[ser.n - 1].proj,
@@ -641,9 +657,17 @@ var Core = (function () {
 
     linhas.push(r.gastos > 0
       ? "Ontem você gastou " + money(r.gastos) + "."
-      : "Ontem não houve gasto registrado.");
+      : "Ontem não houve consumo registrado.");
 
     for (const i of r.itens.slice(0, 3)) linhas.push("• " + i.desc + " — " + money(i.valor));
+
+    /* O que saiu da conta sem ser consumo. Vai junto porque o dia 20, com
+       AP e parcela do empréstimo, é um fato grande demais para a mensagem
+       omitir — e rotulado porque senão volta a parecer que contradiz o
+       contador. */
+    if (r.foraDoTeto > 0) {
+      linhas.push("• Fora do teto: " + money(r.foraDoTeto) + " em contas fixas e dívida.");
+    }
 
     /* O que resta na semana vem antes do saldo porque é o único número que
        ainda muda uma decisão hoje. O saldo projetado informa; o resto da
