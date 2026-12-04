@@ -548,9 +548,23 @@ var Core = (function () {
        dia de cada uma, e somar a liquidação inflava o total do dia. Só vale
        descartar onde a Pluggy cobre o ciclo; fora disso o lançamento manual
        é o único registro daquela despesa. */
+    /*
+     * A parcela antiga só some daqui quando vem do CARTÃO, e a diferença é
+     * de caixa: a parcela do cartão não sai da conta no dia em que é
+     * datada — ela está dentro da fatura, que sai inteira no dia 24. Já a
+     * parcela de série manual (`rep: "p"`) sai da conta naquele dia mesmo.
+     *
+     * Tratar as duas igual fazia R$ 365 do empréstimo do AP saírem da conta
+     * em 30/12 sem aparecer em lugar nenhum da mensagem — nem no consumo,
+     * nem no "fora do teto". Some do olho de quem lê, e some logo o tipo de
+     * gasto que o plano inteiro existe para vigiar.
+     *
+     * No teto a regra continua valendo para as duas (ver `ehConsumo`): lá a
+     * pergunta é "foi decisão desta semana?", e não foi em nenhum dos casos.
+     */
     const cobertos = mesesComFatura(S, pluggyTx);
     const doDia = everyTx(S, pluggyTx).filter(t => t.data === ontem && t.tipo === "d"
-      && !t.pagamento && !ehParcelaAntiga(t)
+      && !t.pagamento && !(t.imported && ehParcelaAntiga(t))
       && !(ehPagamentoFatura(t) && cobertos[t.data.slice(0, 7)]));
 
     /*
