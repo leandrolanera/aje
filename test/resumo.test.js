@@ -100,6 +100,35 @@ test("parcela de compra antiga não entra no gasto de ontem", () => {
   const r = Core.resumoDiario(S, pg, "2026-10-15");
   assert.equal(r.gastos, 17247, "só a primeira parcela, que é o caixa de agora");
   assert.deepEqual(r.itens.map(i => i.desc), ["Tabacaria"]);
+  assert.equal(r.foraDoTeto, 0, "parcela do cartão não sai da conta nesse dia");
+});
+
+test("parcela de série manual sai da conta e precisa aparecer", () => {
+  /* A diferença com a parcela do cartão é de CAIXA: a do cartão está dentro
+     da fatura, que sai inteira no dia 24; a manual (`rep: "p"`) sai da conta
+     no dia dela. Tratadas igual, os R$ 365 do empréstimo do AP saíam em
+     30/12 sem aparecer em lugar nenhum — nem no consumo, nem fora do teto. */
+  const S = estado([
+    manual({ data: "2026-10-14", desc: "Emprestimo AP", valor: 36500,
+             rep: "p", parcela: 3, total: 5 })
+  ]);
+  const r = Core.resumoDiario(S, [], "2026-10-15");
+  assert.equal(r.gastos, 0, "não é consumo da semana");
+  assert.equal(r.foraDoTeto, 36500, "mas o dinheiro saiu e tem que aparecer");
+  assert.match(Core.resumoTexto(r), /• Fora do teto: R\$\s365,00/);
+});
+
+test("nenhuma das duas parcelas conta no teto da semana", () => {
+  /* O contrapeso do teste acima: aparecer na mensagem não é entrar no teto.
+     Lá a pergunta é "foi decisão desta semana?", e não foi em nenhum caso. */
+  const S = estado([
+    manual({ data: "2026-10-14", desc: "Emprestimo AP", valor: 36500,
+             rep: "p", parcela: 3, total: 5 })
+  ]);
+  S.tetoSemanal = 52000;
+  const pg = [imp({ data: "2026-10-14", valor: 3574, desc: "Mercadolivre",
+                    fatura: "2026-10", parcela: 10, total: 12 })];
+  assert.equal(Core.gastoDaSemana(S, pg, "2026-10-15").gasto, 0);
 });
 
 test("receita de ontem não entra nos gastos", () => {
