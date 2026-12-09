@@ -586,6 +586,28 @@ var Core = (function () {
     const itens = consumoDoDia.slice().sort((a, b) => b.valor - a.valor)
       .map(t => ({ desc: t.desc, valor: t.valor, cat: t.cat, importado: !!t.imported }));
 
+    /*
+     * Os últimos cinco gastos, de qualquer dia até hoje — não só os de ontem.
+     *
+     * Existe por dois motivos. O primeiro é que "ontem" pode ter sido um dia
+     * sem gasto, e a mensagem ficava sem nenhuma linha de compra. O segundo,
+     * mais importante, é que a data da compra mais recente denuncia dado
+     * velho: a Pluggy entrega o cartão com um dia e meio de atraso, e o
+     * horário do último sync sozinho sempre parece fresco. Ver a última
+     * compra com a data dela deixa claro o quanto da realidade já chegou.
+     *
+     * Mesmo recorte do consumo de ontem (`ehConsumo`, sem pagamento de
+     * fatura coberto pela Pluggy), para as duas metades da mensagem não se
+     * contradizerem. Datas depois de hoje ficam de fora: parcela futura
+     * não é gasto feito. Mais recente primeiro; no mesmo dia, o maior.
+     */
+    const ultimos = everyTx(S, pluggyTx)
+      .filter(t => t.data <= hoje && t.valor > 0 && ehConsumo(t)
+        && !(ehPagamentoFatura(t) && cobertos[t.data.slice(0, 7)]))
+      .sort((a, b) => (a.data < b.data ? 1 : a.data > b.data ? -1 : b.valor - a.valor))
+      .slice(0, 5)
+      .map(t => ({ data: t.data, desc: t.desc, valor: t.valor, cat: t.cat, importado: !!t.imported }));
+
     const d = parse(hoje), ser = monthSeries(S, pluggyTx, d.getFullYear(), d.getMonth(), "all");
     /*
      * A janela passa do fim do mês porque compra no crédito não sai da conta
@@ -617,7 +639,7 @@ var Core = (function () {
     const vermelho = menor.proj < 0;
 
     return {
-      hoje, ontem, gastos, itens, foraDoTeto,
+      hoje, ontem, gastos, itens, ultimos, foraDoTeto,
       menorSaldo: menor.proj,
       menorSaldoEm: menor.key,
       saldoFimDoMes: ser.days[ser.n - 1].proj,
@@ -673,7 +695,12 @@ var Core = (function () {
       ? "Ontem você gastou " + money(r.gastos) + "."
       : "Ontem não houve consumo registrado.");
 
-    for (const i of r.itens.slice(0, 3)) linhas.push("• " + i.desc + " — " + money(i.valor));
+    /* A data vai em cada linha porque os cinco não são todos de ontem: sem
+       ela, uma compra de quatro dias atrás pareceria de ontem. */
+    if (r.ultimos && r.ultimos.length) {
+      linhas.push(r.ultimos.length === 1 ? "Último gasto:" : "Últimos " + r.ultimos.length + " gastos:");
+      for (const i of r.ultimos) linhas.push("• " + ddmm(i.data) + " " + i.desc + " — " + money(i.valor));
+    }
 
     /* O que saiu da conta sem ser consumo. Vai junto porque o dia 20, com
        AP e parcela do empréstimo, é um fato grande demais para a mensagem

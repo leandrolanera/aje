@@ -227,9 +227,14 @@ granularizar aqui.
 - **O webhook tem um piso: o sync agendado.** Em nov/26 o webhook parou de
   chegar e as compras ficaram dois dias sem entrar — sem erro nenhum, só
   dado velho, que é a pior forma de falhar. Agora `/api/pluggy-sync` roda
-  **duas vezes por dia** pelo cron do Vercel, às 8h e 23h UTC (~5h e ~20h de
+  **duas vezes por dia** pelo cron do Vercel, às 8h e 2h UTC (~5h e ~23h de
   Brasília): a primeira antes do briefing, para ele sair com dado fresco; a
-  segunda no fim do dia, para a tela mostrar o que foi gasto.
+  segunda depois da leva diária da Pluggy.
+  - **Por que 2h UTC:** o Nubank chega à Pluggy numa leva por volta das 00h50
+    UTC (~21h50 de Brasília), com um dia e meio de atraso — a compra de 07/12
+    entrou em 09/12 às 00h50 UTC. O sync das 23h UTC rodava *antes* da leva e
+    só pegava o dado novo na manhã seguinte. O atraso em si é da Pluggy, não
+    do sync; o briefing mostra a data da última compra justamente para isso.
   - São **duas entradas separadas** em `vercel.json`, e não um `0 */12`,
     porque no plano Hobby cada cron só pode rodar **uma vez por dia** —
     expressão mais frequente **falha o deploy**. Duas entradas no mesmo

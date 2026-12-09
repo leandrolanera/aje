@@ -367,7 +367,7 @@ test("o texto diz o gasto, os maiores itens e o orçamento", () => {
   /* `Intl` separa "R$" do número com espaço NÃO separável (U+00A0), não com
      espaço comum — por isso `\s` e não " " nas comparações. */
   assert.match(t, /Ontem você gastou R\$\s30,00/);
-  assert.match(t, /• Feira — R\$\s30,00/);
+  assert.match(t, /• 14\/10 Feira — R\$\s30,00/);
   assert.match(t, /Dá para gastar R\$\s.* por semana/);
   assert.match(t, /Menor saldo previsto/);
 });
@@ -394,11 +394,51 @@ test("o texto troca o orçamento pelo aviso quando o saldo fica negativo", () =>
   assert.ok(!t.includes("Dá para gastar"), "não faz sentido sugerir gasto no vermelho");
 });
 
-test("o texto lista no máximo três itens", () => {
+test("o texto lista os cinco últimos gastos, não só os de ontem", () => {
   const tx = [manual({ data: "2026-10-01", valor: 0 })];
   for (let i = 0; i < 8; i++) tx.push(manual({ data: "2026-10-14", valor: 1000 + i, desc: "Item " + i }));
   const t = Core.resumoTexto(Core.resumoDiario(estado(tx), [], "2026-10-15"));
-  assert.equal((t.match(/^• /gm) || []).length, 3, "a mensagem não pode virar um extrato");
+  assert.match(t, /Últimos 5 gastos:/);
+  assert.equal((t.match(/^• /gm) || []).length, 5, "a mensagem não pode virar um extrato");
+});
+
+test("os últimos gastos atravessam dias e trazem a data de cada um", () => {
+  /* Ontem sem compra não deixa a mensagem sem linha: a última compra de dias
+     atrás aparece com a data, que é o que denuncia dado velho. */
+  const S = estado([
+    manual({ data: "2026-10-12", valor: 1500, desc: "Padaria" }),
+    manual({ data: "2026-10-11", valor: 9000, desc: "Mercado" }),
+    manual({ data: "2026-10-01", valor: 0 })
+  ]);
+  const r = Core.resumoDiario(S, [], "2026-10-15");
+  assert.deepEqual(r.ultimos.map(u => u.desc), ["Padaria", "Mercado"], "mais recente primeiro");
+  const t = Core.resumoTexto(r);
+  assert.match(t, /Ontem não houve consumo/);
+  assert.match(t, /• 12\/10 Padaria — R\$\s15,00/);
+  assert.match(t, /• 11\/10 Mercado — R\$\s90,00/);
+});
+
+test("no mesmo dia, o gasto maior vem primeiro, e o futuro fica de fora", () => {
+  const S = estado([
+    manual({ data: "2026-10-14", valor: 500, desc: "Café" }),
+    manual({ data: "2026-10-14", valor: 4000, desc: "Feira" }),
+    manual({ data: "2026-10-20", valor: 7000, desc: "Futuro" }),
+    manual({ data: "2026-10-01", valor: 0 })
+  ]);
+  const r = Core.resumoDiario(S, [], "2026-10-15");
+  assert.deepEqual(r.ultimos.map(u => u.desc), ["Feira", "Café"]);
+});
+
+test("conta fixa, dívida e parcela antiga do cartão não entram nos últimos gastos", () => {
+  const S = estado([
+    manual({ data: "2026-10-14", valor: 180000, desc: "AP", rep: "m" }),
+    manual({ data: "2026-10-14", valor: 36500, desc: "Emprestimo AP" }),
+    manual({ data: "2026-10-13", valor: 2500, desc: "Feira" }),
+    manual({ data: "2026-10-01", valor: 0 })
+  ]);
+  const pg = [imp({ data: "2026-10-14", valor: 9900, desc: "Loja 3/6", parcela: 3, total: 6 })];
+  const r = Core.resumoDiario(S, pg, "2026-10-15");
+  assert.deepEqual(r.ultimos.map(u => u.desc), ["Feira"]);
 });
 
 /* ---------- endpoint ---------- */
