@@ -229,28 +229,64 @@ var Core = (function () {
     const ini = inicioControle(S);
     return pluggyBillEntries(S, pluggyTx).filter(f => !ini || f.data >= ini);
   }
-  const mesesComFatura = (S, pluggyTx) => {
-    const m = {};
-    for (const f of faturasAtivas(S, pluggyTx)) m[f.data.slice(0, 7)] = true;
-    return m;
-  };
 
   /*
-   * Onde a Pluggy já cobre o ciclo, o agregado é a única cobrança da fatura:
-   * manter também o lançamento manual descontava o mesmo dinheiro duas
-   * vezes. Fora dos meses cobertos o manual continua valendo — no histórico
-   * anterior à Pluggy ele é o único registro da despesa, e descartá-lo
-   * sumiria com ela.
+   * Uma cobrança por mês de fatura — e quando existem as duas, QUEM GANHA É
+   * O LANÇAMENTO MANUAL.
+   *
+   * Contar as duas descontaria o mesmo dinheiro duas vezes, então uma tem de
+   * sair. Durante um tempo saía a manual, e isso estava errado pelo motivo
+   * que importa para saldo: o agregado sabe QUANTO a fatura é, mas só vira
+   * realizado no dia do vencimento (`ok: venc <= hoje`); o lançamento manual
+   * sabe QUANDO e QUANTO saiu da conta.
+   *
+   * Pagando adiantado abria-se um buraco. Em 22/12/2026 a fatura de 24/12 foi
+   * paga: o lançamento de R$ 4.864,76 foi descartado e o agregado ainda não
+   * valia, então por três dias o "Saldo hoje" marcou −R$ 4.436,77 com
+   * R$ 338,91 no banco. Todo mês em que ele pagar antes do dia 24 o mesmo
+   * buraco reaparece — e é justamente o número pelo qual ele decide gastar.
+   *
+   * Pelo mesmo motivo o manual vence também na projeção: um pagamento futuro
+   * lançado à mão somava com o agregado e dobrava a fatura no mês seguinte.
+   *
+   * Mês sem lançamento manual segue com o agregado, que é o caso comum.
    */
+  /*
+   * A QUAL fatura um pagamento se refere: a do vencimento mais próximo da
+   * data em que o dinheiro saiu, para frente ou para trás.
+   *
+   * O mês do calendário não serve, e é o que torna esta função necessária.
+   * Pagar em 05/01 a fatura de 24/12 — atraso de onze dias, que já aconteceu
+   * duas vezes aqui — marcaria JANEIRO como pago à mão: a fatura de dezembro
+   * voltaria a ser contada junto com o pagamento, e a de janeiro sumiria da
+   * projeção. Pelo vencimento mais próximo, 05/01 casa com 24/12 (12 dias)
+   * e não com 24/01 (19), e 22/12 casa com 24/12 (2 dias) e não com 24/11.
+   */
+  const diasEntre = (a, b) => Math.abs(parse(a) - parse(b)) / 864e5;
+  const faturaDoPagamento = dataISO => {
+    const base = dataISO.slice(0, 8) + pad(FATURA_DIA);
+    let melhor = base, dist = diasEntre(dataISO, base);
+    for (const n of [-1, 1]) {
+      const cand = addMonths(base, n, FATURA_DIA), d = diasEntre(dataISO, cand);
+      if (d < dist) { melhor = cand; dist = d; }
+    }
+    return melhor.slice(0, 7);
+  };
+  const mesesPagosAMao = S => {
+    const m = {};
+    for (const t of S.tx) if (ehPagamentoFatura(t)) m[faturaDoPagamento(t.data)] = true;
+    return m;
+  };
+  /* O descartado continua aparecendo na lista, com selo: é assim que se vê
+     que a Pluggy calculou R$ 4.790,88 onde saíram R$ 4.864,76 da conta. */
   function substituidas(S, pluggyTx) {
-    const cobertos = mesesComFatura(S, pluggyTx);
-    return S.tx.filter(t => ehPagamentoFatura(t) && cobertos[t.data.slice(0, 7)])
-      .map(t => Object.assign({}, t, { substituida: true }));
+    const aMao = mesesPagosAMao(S);
+    return faturasAtivas(S, pluggyTx).filter(f => aMao[f.data.slice(0, 7)])
+      .map(f => Object.assign({}, f, { substituida: true }));
   }
   function allTx(S, pluggyTx) {
-    const cobertos = mesesComFatura(S, pluggyTx);
-    return S.tx.filter(t => !(ehPagamentoFatura(t) && cobertos[t.data.slice(0, 7)]))
-      .concat(faturasAtivas(S, pluggyTx));
+    const aMao = mesesPagosAMao(S);
+    return S.tx.concat(faturasAtivas(S, pluggyTx).filter(f => !aMao[f.data.slice(0, 7)]));
   }
   function txs(S, pluggyTx, c) {
     if (c === "nubank") return S.tx.filter(t => t.conta === "nubank").concat(pluggyTx);
@@ -562,10 +598,15 @@ var Core = (function () {
      * No teto a regra continua valendo para as duas (ver `ehConsumo`): lá a
      * pergunta é "foi decisão desta semana?", e não foi em nenhum dos casos.
      */
-    const cobertos = mesesComFatura(S, pluggyTx);
+    /* O pagamento da fatura lançado à mão FICA. Ele era descartado aqui
+       enquanto o agregado da Pluggy mandava no saldo — descartar os dois
+       lados era coerente. Agora que é o lançamento manual que desconta do
+       saldo (ver `allTx`), escondê-lo faria a mensagem dizer que nada saiu
+       da conta num dia em que saíram R$ 4.864,76. Ele não é consumo, então
+       `ehConsumo` o manda para a linha "fora do teto", que é onde a verdade
+       cabe sem estragar o contador. */
     const doDia = everyTx(S, pluggyTx).filter(t => t.data === ontem && t.tipo === "d"
-      && !t.pagamento && !(t.imported && ehParcelaAntiga(t))
-      && !(ehPagamentoFatura(t) && cobertos[t.data.slice(0, 7)]));
+      && !t.pagamento && !(t.imported && ehParcelaAntiga(t)));
 
     /*
      * "Ontem" mede CONSUMO, igual ao contador — não o caixa do dia.
@@ -596,14 +637,14 @@ var Core = (function () {
      * horário do último sync sozinho sempre parece fresco. Ver a última
      * compra com a data dela deixa claro o quanto da realidade já chegou.
      *
-     * Mesmo recorte do consumo de ontem (`ehConsumo`, sem pagamento de
-     * fatura coberto pela Pluggy), para as duas metades da mensagem não se
-     * contradizerem. Datas depois de hoje ficam de fora: parcela futura
-     * não é gasto feito. Mais recente primeiro; no mesmo dia, o maior.
+     * Mesmo recorte do consumo de ontem (`ehConsumo`), para as duas metades
+     * da mensagem não se contradizerem — pagamento de fatura já cai fora
+     * por `ehServicoDeDivida`, que o pega pela descrição. Datas depois de
+     * hoje ficam de fora: parcela futura não é gasto feito. Mais recente
+     * primeiro; no mesmo dia, o maior.
      */
     const ultimos = everyTx(S, pluggyTx)
-      .filter(t => t.data <= hoje && t.valor > 0 && ehConsumo(t)
-        && !(ehPagamentoFatura(t) && cobertos[t.data.slice(0, 7)]))
+      .filter(t => t.data <= hoje && t.valor > 0 && ehConsumo(t))
       .sort((a, b) => (a.data < b.data ? 1 : a.data > b.data ? -1 : b.valor - a.valor))
       .slice(0, 5)
       .map(t => ({ data: t.data, desc: t.desc, valor: t.valor, cat: t.cat, importado: !!t.imported }));
@@ -778,7 +819,7 @@ var Core = (function () {
     money, inMoney, pad, iso, parse, todayISO, addDays, addMonths, signed,
     PLUGGY_CAT_MAP, mapCategory, mapPluggyRow, dedupPendentes,
     FATURA_DIA, FATURA_FECHA, faturaDe, vencDe, contaFatura, pluggyBillEntries,
-    everyTx, inicioControle, ehPagamentoFatura, faturasAtivas, mesesComFatura,
+    everyTx, inicioControle, ehPagamentoFatura, faturasAtivas,
     substituidas, allTx, txs,
     opening, balanceBefore, realNow, monthSeries,
     CONTAS_CARTAO, ehConsumo, ehContaFixa, ehServicoDeDivida,

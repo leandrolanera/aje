@@ -300,21 +300,91 @@ test("sem fatura agregada no mês, o lançamento manual continua valendo", () =>
   assert.equal(Core.realNow(S, [], "all"), 50000, "100.000 de saldo inicial menos a fatura");
 });
 
-test("a fatura substituída sai das somas mas continua na lista da tela", () => {
-  /* Some das somas (placar e despesas por categoria somam por `list`) e
-     continua visível, com marca — senão pareceria dado perdido, e não
-     haveria por onde excluí-la. */
+test("quem fica é o lançamento manual; o agregado da Pluggy é que sai", () => {
+  /* Dos dois, só um pode contar. Fica o manual porque ele tem a DATA e o
+     VALOR do dinheiro que saiu da conta; o agregado só sabe quanto a fatura
+     é, e só vira realizado no vencimento. O descartado continua visível,
+     com marca — senão pareceria dado perdido. */
   const S = estado([
     manual({ data: "2026-10-01", valor: 0 }),
     manual({ data: "2026-10-20", valor: 66000, desc: "Fatura Nubank", cat: "car" })
   ]);
   const pg = [imp({ data: "2026-10-10", valor: 66000, cat: "car", fatura: "2026-10" })];
   const ser = Core.monthSeries(S, pg, 2026, 9, "all");
-  assert.ok(!ser.list.some(t => t.desc === "Fatura Nubank" && !t.isFatura),
-    "fora de `list`, que é o que conta");
-  assert.equal(ser.days[19].eout, 0, "o dia 20 não teve despesa própria");
-  assert.deepEqual(ser.substituidas.map(t => t.desc), ["Fatura Nubank"]);
+  assert.ok(ser.list.some(t => t.desc === "Fatura Nubank" && !t.isFatura),
+    "o manual fica em `list`, que é o que conta");
+  assert.ok(!ser.list.some(t => t.isFatura), "o agregado sai das somas");
+  assert.equal(ser.days[19].eout, 66000, "a saída é no dia 20, quando pagou");
+  assert.equal(ser.days[23].eout, 0, "e não no dia 24, que é só o vencimento");
+  assert.deepEqual(ser.substituidas.map(t => t.isFatura), [true]);
   assert.equal(ser.substituidas[0].substituida, true, "a tela precisa da marca pro selo");
+});
+
+test("pagar a fatura adiantado não abre buraco no saldo", () => {
+  /* O caso real de 22/12/2026: a fatura de 24/12 foi paga dois dias antes.
+     Com o agregado ganhando, o lançamento de R$ 4.864,76 era descartado e o
+     agregado ainda não valia (`ok: venc <= hoje`) — o "Saldo hoje" marcou
+     −R$ 4.436,77 com R$ 338,91 no banco, por três dias. */
+  const S = estado([
+    manual({ data: "2026-12-01", valor: 1000000, tipo: "r", desc: "Saldo" }),
+    manual({ data: "2026-12-22", valor: 486476, desc: "Fatura Nubank", cat: "car" })
+  ], [{ id: "cc", nome: "Conta corrente", saldoInicial: 0, cor: "#1F7A78" },
+      { id: "nubank", nome: "Nubank", saldoInicial: 0, cor: "#820AD1" }]);
+  const pg = [imp({ data: "2026-12-10", valor: 479088, cat: "car", fatura: "2026-12" })];
+  /* Em 23/12 o vencimento ainda não chegou. */
+  assert.equal(Core.balanceBefore(S, pg, "2026-12-23", "all", true), 1000000 - 486476,
+    "só o que saiu da conta, uma vez");
+});
+
+test("pagamento atrasado casa com a fatura certa, não com o mês dele", () => {
+  /* Pagar em 05/01 a fatura de 24/12 é atraso de onze dias, e já aconteceu
+     duas vezes aqui. Casando pelo mês do calendário, JANEIRO sairia como
+     pago à mão: a fatura de dezembro voltaria a ser contada junto com o
+     pagamento, e a de janeiro sumiria da projeção. */
+  const S = estado([
+    manual({ data: "2026-12-01", valor: 0 }),
+    manual({ data: "2027-01-05", valor: 300000, desc: "Fatura Nubank", cat: "car" })
+  ]);
+  const pg = [
+    imp({ data: "2026-12-10", valor: 300000, cat: "car", fatura: "2026-12" }),
+    imp({ data: "2027-01-10", valor: 120000, cat: "car", fatura: "2027-01" })
+  ];
+  const dez = Core.monthSeries(S, pg, 2026, 11, "all");
+  assert.ok(!dez.list.some(t => t.isFatura), "o agregado de dezembro sai");
+  assert.deepEqual(dez.substituidas.map(t => t.isFatura), [true]);
+
+  const jan = Core.monthSeries(S, pg, 2027, 0, "all");
+  assert.ok(jan.list.some(t => t.isFatura), "o de janeiro FICA — ninguém o pagou");
+  assert.deepEqual(jan.substituidas, []);
+  assert.equal(jan.days[23].eout, 120000, "e vence no dia 24 de janeiro");
+});
+
+test("pagamento adiantado no mesmo mês casa com a fatura daquele mês", () => {
+  /* O contrapeso: 20/01 está a 4 dias de 24/01 e a 27 de 24/12, então é
+     adiantamento da fatura de janeiro — não atraso da de dezembro. */
+  const S = estado([
+    manual({ data: "2026-12-01", valor: 0 }),
+    manual({ data: "2027-01-20", valor: 120000, desc: "Fatura Nubank", cat: "car" })
+  ]);
+  const pg = [
+    imp({ data: "2026-12-10", valor: 300000, cat: "car", fatura: "2026-12" }),
+    imp({ data: "2027-01-10", valor: 120000, cat: "car", fatura: "2027-01" })
+  ];
+  assert.ok(Core.monthSeries(S, pg, 2026, 11, "all").list.some(t => t.isFatura),
+    "dezembro segue com o agregado");
+  assert.ok(!Core.monthSeries(S, pg, 2027, 0, "all").list.some(t => t.isFatura),
+    "janeiro é que foi pago");
+});
+
+test("sem pagamento manual, o agregado continua valendo", () => {
+  /* O caso comum: a fatura que ainda não foi paga tem de aparecer na
+     projeção, senão o mês parece mais folgado do que é. */
+  const S = estado([manual({ data: "2026-10-01", valor: 0 })]);
+  const pg = [imp({ data: "2026-10-10", valor: 66000, cat: "car", fatura: "2026-10" })];
+  const ser = Core.monthSeries(S, pg, 2026, 9, "all");
+  assert.ok(ser.list.some(t => t.isFatura), "o agregado entra");
+  assert.deepEqual(ser.substituidas, [], "e nada é substituído");
+  assert.equal(ser.days[23].eout, 66000, "no dia 24, o vencimento");
 });
 
 test("a fatura do Nubank em outra categoria continua sendo reconhecida", () => {
