@@ -562,15 +562,19 @@ let rz=0;window.addEventListener("resize",()=>{clearTimeout(rz);rz=setTimeout(()
 function toast(msg){const t=$("#toast");t.textContent=msg;t.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove("show"),2400)}
 function catOptions(tipo,sel){return S.categories.filter(c=>c.tipo===tipo).map(c=>'<option value="'+c.id+'"'+(c.id===sel?" selected":"")+'>'+esc(c.nome)+'</option>').join("")}
 let editing=null;
-/* A altura real da janela, pro modal (ver --vvh em styles.css). O iOS não
-   encolhe o viewport de layout quando o teclado sobe, só o visual: sem isto a
-   folha do formulário mantém a altura toda e o "Salvar" fica atrás do teclado,
-   sem nada pra rolar. Não é animação — é medida; prefers-reduced-motion não
-   se aplica. O CSS trava o valor em 100dvh, então um --vvh desatualizado não
-   tem como deixar o modal maior que a tela. */
+/* A altura E a posição reais da janela, pro modal (ver --vvh/--vvtop em
+   styles.css). O iOS não encolhe o viewport de layout quando o teclado sobe,
+   só o visual: sem a altura a folha mantém os 746px e o "Salvar" fica atrás
+   do teclado, sem nada pra rolar; sem o deslocamento ela desliza pra fora da
+   tela, porque `position:fixed` se ancora no layout, que não se mexeu.
+   Não é animação — é medida; prefers-reduced-motion não se aplica. O CSS
+   trava a altura em 100dvh, então um valor desatualizado não tem como deixar
+   o modal maior que a tela. */
 function medeJanela(){
   if(!window.visualViewport)return;
-  document.documentElement.style.setProperty("--vvh",visualViewport.height+"px");
+  const r=document.documentElement.style;
+  r.setProperty("--vvh",visualViewport.height+"px");
+  r.setProperty("--vvtop",visualViewport.offsetTop+"px");
 }
 function openTx(id,preset){
   medeJanela();
@@ -743,10 +747,16 @@ function bind(){
     if(e.target.id==="txform")submitTx(e);
     if(e.target.id==="authform")sendMagicLink(e);
   });
-  /* `resize` do visualViewport é o evento do teclado; `window.resize` cobre o
-     giro da tela e os ambientes onde o primeiro não dispara. openTx mede de
-     novo na abertura, pra não depender de evento nenhum ter chegado. */
-  if(window.visualViewport)visualViewport.addEventListener("resize",medeJanela);
+  /* `resize` do visualViewport é o evento do teclado; `scroll` é o que avisa
+     que o iOS empurrou a página pra revelar o campo — sem ele o --vvtop
+     nasce certo e envelhece errado a cada toque num campo mais abaixo.
+     `window.resize` cobre o giro da tela e os ambientes onde os dois não
+     disparam. openTx mede de novo na abertura, pra não depender de evento
+     nenhum ter chegado. */
+  if(window.visualViewport){
+    visualViewport.addEventListener("resize",medeJanela);
+    visualViewport.addEventListener("scroll",medeJanela);
+  }
   window.addEventListener("resize",medeJanela);
   medeJanela();
 }

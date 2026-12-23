@@ -509,8 +509,18 @@ td.neg{color:var(--sai-tinta)}
  * valor chegar desatualizado — o evento do teclado não dispara em todo
  * ambiente —, o pior caso é não melhorar nada, nunca um modal mais alto que a
  * tela com o rodapé pendurado pra fora.
+ *
+ * A POSIÇÃO vem do mesmo lugar que a altura, e faltava.
+ *
+ * Encolher sem reposicionar resolvia metade do problema: ao abrir o teclado o
+ * iOS também ROLA a página para revelar o campo, e `offsetTop` do viewport
+ * visual deixa de ser zero. Como `position:fixed` se ancora no viewport de
+ * LAYOUT, que não se mexeu, a folha inteira desliza para cima da área
+ * visível — o topo some, o campo em foco vai para trás do teclado e a tela
+ * parece desmontar enquanto se digita. `--vvtop` traz a folha de volta para
+ * o pedaço de tela que o usuário realmente enxerga.
  */
-#modal{position:fixed;inset:0;height:min(100dvh,var(--vvh,100dvh));background:rgba(10,8,5,.66);display:flex;align-items:center;justify-content:center;padding:16px;z-index:50}
+#modal{position:fixed;left:0;right:0;top:var(--vvtop,0px);height:min(100dvh,var(--vvh,100dvh));background:rgba(10,8,5,.66);display:flex;align-items:center;justify-content:center;padding:16px;z-index:50}
 #modal[hidden]{display:none}
 /* `overscroll-behavior`: chegando ao fim da folha o gesto para ali, em vez de
    continuar rolando a lista de lançamentos atrás dela. */
@@ -631,6 +641,19 @@ td.neg{color:var(--sai-tinta)}
     margin:0 -20px;padding:4px 20px calc(16px + env(safe-area-inset-bottom,0px));
     box-shadow:0 -1px 0 color-mix(in srgb,var(--tinta-card) 14%,transparent);
   }
+  /*
+   * O rodapé grudado cobria justamente o campo que acabara de ser tocado.
+   *
+   * Quando o teclado sobe, o navegador rola o campo em foco "pra vista" — e
+   * a vista dele inclui os ~74px que a barra de ações ocupa por cima. Tocando
+   * em Conta, o campo parava em 536 com a barra começando em 506: visível
+   * pela conta do navegador, escondido na tela. `scroll-margin-bottom` é o
+   * único jeito declarativo de descontar essa faixa.
+   *
+   * 96px e não 74 porque a barra cresce quando o aviso de erro aparece, e
+   * errar pra mais só adianta o rolar em alguns pixels.
+   */
+  .sheet .field,.sheet .check,.sheet .tipo label{scroll-margin-bottom:96px}
   /* Vazio, o aviso de erro não reserva altura: numa tela de 470px essa faixa
      em branco custa o mesmo que uma linha de campo. Quando ele aparece, a
      empurrada pra cima é o próprio chamado de atenção. */
