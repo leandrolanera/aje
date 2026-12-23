@@ -53,12 +53,63 @@ test("casa pelo valor, não pela descrição", () => {
   assert.deepEqual(Core.naoLancados(S, extrato, DE, ATE), []);
 });
 
-test("tolera três dias de diferença, que é o lançar no fim de semana", () => {
-  const S = estado([lanc({ data: "2026-12-13", valor: 15000 })]);
+test("tolera cinco dias de diferença entre o gasto e o lançamento", () => {
+  /* Cinco e não três porque a fatura paga em 18/12 estava lançada em 22/12,
+     e um dia de folga a menos a deixava de fora. */
+  const S = estado([lanc({ data: "2026-12-15", valor: 15000 })]);
   assert.deepEqual(Core.naoLancados(S, [ex({ date: "2026-12-10", amount_cents: 15000 })], DE, ATE), [],
-    "três dias ainda casa");
+    "cinco dias ainda casa");
   assert.equal(Core.naoLancados(S, [ex({ date: "2026-12-09", amount_cents: 15000 })], DE, ATE).length, 1,
-    "quatro já não");
+    "seis já não");
+});
+
+test("um real de folga no valor, para a conta fixa digitada redonda", () => {
+  /* Luz R$ 110,00 lançada contra R$ 109,66 cobrados; AP R$ 1.860,00 contra
+     R$ 1.860,19; Santander R$ 5.632,00 contra R$ 5.631,99. Três avisos
+     falsos por 54 centavos somados. */
+  const S = estado([
+    lanc({ data: "2026-12-18", valor: 11000, desc: "Luz", rep: "m" }),
+    lanc({ data: "2026-12-20", valor: 186000, desc: "AP", rep: "m" })
+  ]);
+  const extrato = [
+    ex({ date: "2026-12-18", amount_cents: 10966, description: "ELETROPAULO" }),
+    ex({ date: "2026-12-18", amount_cents: 186019, description: "GCI CAIXA" })
+  ];
+  assert.deepEqual(Core.naoLancados(S, extrato, DE, ATE), []);
+});
+
+test("mais de um real de diferença continua sendo aviso", () => {
+  /* O contrapeso: a folga é para arredondamento, não para esconder gasto.
+     Weed de R$ 295 lançado não cobre um pix de R$ 300 à psiquiatra. */
+  const S = estado([lanc({ data: "2026-12-08", valor: 29500, desc: "Weed" })]);
+  const extrato = [ex({ date: "2026-12-09", amount_cents: 30000,
+    description: "Pix - LUZ PSIQUIATRIA" })];
+  assert.equal(Core.naoLancados(S, extrato, DE, ATE).length, 1);
+});
+
+test("pix no crédito não é saída da conta", () => {
+  /* O Nubank registra a transferência enviada e, no mesmo dia e valor, um
+     "Valor adicionado na conta por cartão de crédito". O dinheiro veio do
+     cartão e já vai cobrado na fatura: pedir que ele lance de novo dobraria
+     o gasto se ele obedecesse. */
+  const S = estado([]);
+  const extrato = [
+    ex({ date: "2026-12-18", amount_cents: 6140, description: "Transferência enviada|99 TECNOLOGIA" }),
+    ex({ date: "2026-12-18", amount_cents: 6140, tipo: "r",
+      description: "Valor adicionado na conta por cartão de crédito" })
+  ];
+  assert.deepEqual(Core.naoLancados(S, extrato, DE, ATE), []);
+});
+
+test("saída sem crédito que a cubra continua valendo", () => {
+  /* O crédito só anula a saída do MESMO dia e valor. Um crédito qualquer na
+     conta não transforma todo gasto em pix no crédito. */
+  const S = estado([]);
+  const extrato = [
+    ex({ date: "2026-12-18", amount_cents: 6140, description: "Pix - BAR" }),
+    ex({ date: "2026-12-19", amount_cents: 6140, tipo: "r", description: "Transferência recebida" })
+  ];
+  assert.equal(Core.naoLancados(S, extrato, DE, ATE).length, 1);
 });
 
 test("cada lançamento casa com um débito só", () => {
@@ -162,4 +213,33 @@ test("só os últimos sete dias entram na conferência", () => {
   const antigo = [ex({ date: "2026-12-10", amount_cents: 9900, description: "Pix velho" })];
   const t = Core.resumoTexto(Core.resumoDiario(S, [], "2026-12-23", antigo));
   assert.ok(!/Pix velho/.test(t));
+});
+
+test("crédito comum no mesmo dia NÃO anula a saída", () => {
+  /* O caso que custou caro: em 09/12 saíram R$ 300 para a psiquiatra e no
+     mesmo dia entraram R$ 300 de outra pessoa. Compensando por valor+dia,
+     os dois se anulavam e o único aviso verdadeiro do mês sumia. Só o
+     crédito de cobertura do Nubank anula, e ele se identifica pelo texto
+     do sistema. */
+  const S = estado([]);
+  const extrato = [
+    ex({ date: "2026-12-09", amount_cents: 30000, description: "Pix|LUZ PSIQUIATRIA" }),
+    ex({ date: "2026-12-09", amount_cents: 30000, tipo: "r",
+      description: "Transferência Recebida|MARICELMA LANERA" })
+  ];
+  const falta = Core.naoLancados(S, extrato, DE, ATE);
+  assert.equal(falta.length, 1, "o gasto continua sendo avisado");
+  assert.match(falta[0].desc, /PSIQUIATRIA/);
+});
+
+test("transferência para si mesmo ainda aparece — limitação conhecida", () => {
+  /* ~1 por mês no extrato real (5 em 4 meses). Não há regra genérica que a
+     reconheça sem informação que o app não tem: casar pelo nome que aparece
+     dos dois lados derrubaria um gasto real para um amigo que também
+     transfere de volta. Entre uma linha reconhecível por mês e um gasto
+     sumindo calado, fica a linha. */
+  const S = estado([]);
+  const extrato = [ex({ date: "2026-12-01", amount_cents: 60000,
+    description: "Transferência enviada pelo Pix|Leandro Lanera Telesphoro" })];
+  assert.equal(Core.naoLancados(S, extrato, DE, ATE).length, 1);
 });

@@ -588,9 +588,60 @@ var Core = (function () {
    * mesma semana seriam ambos "já lançados" por causa de um único R$ 50
    * digitado.
    */
-  const TOLERANCIA_DIAS = 3;
+  /*
+   * Os três números abaixo saíram de uma rodada contra o extrato real de
+   * dezembro, não de palpite. Na primeira versão — valor exato, 3 dias, sem
+   * compensar nada — dos 10 avisos **9 eram falsos positivos**, e aviso que
+   * erra 9 em 10 ensina a ignorar a seção inteira.
+   */
+
+  /* Cinco dias, não três: a fatura paga em 18/12 estava lançada em 22/12 e
+     ficava de fora por um dia. */
+  const TOLERANCIA_DIAS = 5;
+
+  /* Um real de folga no valor. Ele lança a conta fixa redonda e o banco
+     cobra o centavo: Luz R$ 110,00 contra R$ 109,66, AP R$ 1.860,00 contra
+     R$ 1.860,19, Santander R$ 5.632,00 contra R$ 5.631,99 — três avisos
+     falsos por 54 centavos somados. Um real é pouco para confundir dois
+     gastos diferentes e suficiente para o arredondamento de quem digita. */
+  const TOLERANCIA_CENTAVOS = 100;
+
+  /*
+   * PIX NO CRÉDITO não é saída da conta.
+   *
+   * O Nubank registra dois lançamentos no mesmo dia e no mesmo valor: a
+   * transferência enviada e um "Valor adicionado na conta por cartão de
+   * crédito". O dinheiro veio do cartão e vai cobrado na fatura — onde já é
+   * contado. Tratar a saída como gasto da conta pediria que ele lançasse o
+   * que o cartão já traz, e dobraria o gasto se ele obedecesse.
+   *
+   * O crédito tem de ser identificado PELA DESCRIÇÃO, e isto custou caro
+   * para aprender: compensar qualquer crédito de mesmo valor no mesmo dia
+   * comeu um gasto real. Em 09/12 saíram R$ 300 para a psiquiatra e no mesmo
+   * dia entraram R$ 300 de outra pessoa — a regra genérica deu os dois como
+   * anulados e o único aviso verdadeiro do mês sumiu. Falso negativo é pior
+   * que falso positivo: não há como notar o que não foi dito.
+   *
+   * "Valor adicionado..." é string de sistema do Nubank, não texto que ele
+   * digita — por isso casar por ela aqui é seguro, ao contrário do que vale
+   * para os lançamentos manuais.
+   */
+  const ehCreditoDeCobertura = e => /valor adicionado/i.test(e.desc || "");
+  function semPixNoCredito(extrato) {
+    const creditos = extrato.filter(e => e.tipo === "r" && ehCreditoDeCobertura(e));
+    const usado = creditos.map(() => false);
+    return extrato.filter(e => {
+      if (e.tipo !== "d") return true;
+      const i = creditos.findIndex((c, idx) => !usado[idx]
+        && c.valor === e.valor && c.data === e.data);
+      if (i < 0) return true;
+      usado[i] = true;
+      return false;
+    });
+  }
+
   function naoLancados(S, extrato, de, ate) {
-    const saidas = (extrato || [])
+    const saidas = semPixNoCredito(extrato || [])
       .filter(e => e.tipo === "d" && e.data >= de && e.data <= ate)
       .sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
     /* Lançamento de cartão não aparece no extrato da conta: a fatura sai
@@ -602,7 +653,8 @@ var Core = (function () {
     for (const e of saidas) {
       let achou = -1;
       for (let i = 0; i < candidatos.length; i++) {
-        if (usado[i] || candidatos[i].valor !== e.valor) continue;
+        if (usado[i]) continue;
+        if (Math.abs(candidatos[i].valor - e.valor) > TOLERANCIA_CENTAVOS) continue;
         if (diasEntre(candidatos[i].data, e.data) <= TOLERANCIA_DIAS) { achou = i; break; }
       }
       if (achou >= 0) usado[achou] = true; else falta.push(e);
