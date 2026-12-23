@@ -53,10 +53,19 @@ async function pluggyGet(path) {
 }
 
 /* Contas de cartão de crédito do item configurado — é daqui que tiramos o
-   accountId usado nas chamadas de transações/faturas abaixo. */
+   accountId usado nas chamadas de transações/faturas abaixo.
+
+   O log lista TODAS as contas do item, não só as de cartão. É a única forma
+   de responder "a conta corrente está no consentimento?" sem tirar as
+   credenciais do servidor: elas ficam aqui, e a resposta aparece em
+   `vercel logs`. Vai só tipo, subtipo e nome — nem id, nem saldo, nem
+   número: o suficiente pra pergunta e nada que valha vazar. */
 async function fetchCreditAccounts(itemId) {
   const { results } = await pluggyGet("/accounts?itemId=" + encodeURIComponent(itemId));
-  return (results || []).filter(a => a.type === "CREDIT");
+  const todas = results || [];
+  console.log("pluggy-contas:", JSON.stringify(
+    todas.map(a => ({ type: a.type, subtype: a.subtype, name: a.name }))));
+  return todas.filter(a => a.type === "CREDIT");
 }
 
 /* Todas as transações da conta, incluindo as parcelas futuras (a Pluggy as
