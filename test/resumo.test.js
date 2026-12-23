@@ -300,21 +300,51 @@ test("sem fatura agregada no mês, o lançamento manual continua valendo", () =>
   assert.equal(Core.realNow(S, [], "all"), 50000, "100.000 de saldo inicial menos a fatura");
 });
 
-test("a fatura substituída sai das somas mas continua na lista da tela", () => {
-  /* Some das somas (placar e despesas por categoria somam por `list`) e
-     continua visível, com marca — senão pareceria dado perdido, e não
-     haveria por onde excluí-la. */
+test("quem fica é o lançamento manual; o agregado da Pluggy é que sai", () => {
+  /* Dos dois, só um pode contar. Fica o manual porque ele tem a DATA e o
+     VALOR do dinheiro que saiu da conta; o agregado só sabe quanto a fatura
+     é, e só vira realizado no vencimento. O descartado continua visível,
+     com marca — senão pareceria dado perdido. */
   const S = estado([
     manual({ data: "2026-10-01", valor: 0 }),
     manual({ data: "2026-10-20", valor: 66000, desc: "Fatura Nubank", cat: "car" })
   ]);
   const pg = [imp({ data: "2026-10-10", valor: 66000, cat: "car", fatura: "2026-10" })];
   const ser = Core.monthSeries(S, pg, 2026, 9, "all");
-  assert.ok(!ser.list.some(t => t.desc === "Fatura Nubank" && !t.isFatura),
-    "fora de `list`, que é o que conta");
-  assert.equal(ser.days[19].eout, 0, "o dia 20 não teve despesa própria");
-  assert.deepEqual(ser.substituidas.map(t => t.desc), ["Fatura Nubank"]);
+  assert.ok(ser.list.some(t => t.desc === "Fatura Nubank" && !t.isFatura),
+    "o manual fica em `list`, que é o que conta");
+  assert.ok(!ser.list.some(t => t.isFatura), "o agregado sai das somas");
+  assert.equal(ser.days[19].eout, 66000, "a saída é no dia 20, quando pagou");
+  assert.equal(ser.days[23].eout, 0, "e não no dia 24, que é só o vencimento");
+  assert.deepEqual(ser.substituidas.map(t => t.isFatura), [true]);
   assert.equal(ser.substituidas[0].substituida, true, "a tela precisa da marca pro selo");
+});
+
+test("pagar a fatura adiantado não abre buraco no saldo", () => {
+  /* O caso real de 22/12/2026: a fatura de 24/12 foi paga dois dias antes.
+     Com o agregado ganhando, o lançamento de R$ 4.864,76 era descartado e o
+     agregado ainda não valia (`ok: venc <= hoje`) — o "Saldo hoje" marcou
+     −R$ 4.436,77 com R$ 338,91 no banco, por três dias. */
+  const S = estado([
+    manual({ data: "2026-12-01", valor: 1000000, tipo: "r", desc: "Saldo" }),
+    manual({ data: "2026-12-22", valor: 486476, desc: "Fatura Nubank", cat: "car" })
+  ], [{ id: "cc", nome: "Conta corrente", saldoInicial: 0, cor: "#1F7A78" },
+      { id: "nubank", nome: "Nubank", saldoInicial: 0, cor: "#820AD1" }]);
+  const pg = [imp({ data: "2026-12-10", valor: 479088, cat: "car", fatura: "2026-12" })];
+  /* Em 23/12 o vencimento ainda não chegou. */
+  assert.equal(Core.balanceBefore(S, pg, "2026-12-23", "all", true), 1000000 - 486476,
+    "só o que saiu da conta, uma vez");
+});
+
+test("sem pagamento manual, o agregado continua valendo", () => {
+  /* O caso comum: a fatura que ainda não foi paga tem de aparecer na
+     projeção, senão o mês parece mais folgado do que é. */
+  const S = estado([manual({ data: "2026-10-01", valor: 0 })]);
+  const pg = [imp({ data: "2026-10-10", valor: 66000, cat: "car", fatura: "2026-10" })];
+  const ser = Core.monthSeries(S, pg, 2026, 9, "all");
+  assert.ok(ser.list.some(t => t.isFatura), "o agregado entra");
+  assert.deepEqual(ser.substituidas, [], "e nada é substituído");
+  assert.equal(ser.days[23].eout, 66000, "no dia 24, o vencimento");
 });
 
 test("a fatura do Nubank em outra categoria continua sendo reconhecida", () => {

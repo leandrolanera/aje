@@ -333,10 +333,14 @@ function rowHTML(t,showDate){
   const c=catOf(t.cat),a=accOf(t.conta),T=todayISO();
   const late=!t.ok&&t.data<T;
   let badges="";
-  if(t.isFatura)badges+='<span class="pill">'+t.count+(t.count===1?" compra":" compras")+'</span>';
-  /* Sem selo, a linha pareceria estar contando no saldo — e o número do
-     placar não fecharia com a soma que você faz de cabeça. */
-  else if(t.substituida)badges+='<span class="pill">Substituída pela fatura do Nubank</span>';
+  if(t.isFatura){
+    badges+='<span class="pill">'+t.count+(t.count===1?" compra":" compras")+'</span>';
+    /* Sem selo, a linha pareceria estar contando no saldo — e o número do
+       placar não fecharia com a soma que você faz de cabeça. O valor fica
+       à vista de propósito: é por ele que se percebe quando a Pluggy somou
+       uma coisa e saiu outra da conta. */
+    if(t.substituida)badges+='<span class="pill">Substituída pelo pagamento lançado</span>';
+  }
   else if(t.pagamento)badges+='<span class="pill">Pagamento da fatura</span>';
   else if(t.imported)badges+='<span class="pill">Nubank</span>';
   if(late)badges+='<span class="pill late">Atrasado</span>';
@@ -401,10 +405,10 @@ function viewGeral(){
 }
 function filteredList(){
   const ser=curSeries(),q=filtro.q.trim().toLowerCase();
-  /* `substituidas` entra só aqui, na exibição: são as faturas lançadas à mão
-     que o agregado do Nubank substituiu. Não somam em lugar nenhum (ver
-     monthSeries em core.js), mas continuam na lista pra você ver e poder
-     excluir. */
+  /* `substituidas` entra só aqui, na exibição: são os agregados da Pluggy
+     que o pagamento lançado à mão substituiu. Não somam em lugar nenhum
+     (ver monthSeries em core.js), mas continuam na lista pra você conferir
+     o valor que a Pluggy calculou contra o que saiu da conta. */
   return ser.list.concat(ser.substituidas).filter(t=>(filtro.status==="all"||(filtro.status==="ok")===t.ok)&&(filtro.tipo==="all"||t.tipo===filtro.tipo)&&(filtro.cat==="all"||t.cat===filtro.cat)&&(!q||t.desc.toLowerCase().indexOf(q)>=0||catOf(t.cat).nome.toLowerCase().indexOf(q)>=0));
 }
 function listHTML(){
