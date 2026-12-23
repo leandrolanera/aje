@@ -251,9 +251,30 @@ var Core = (function () {
    *
    * Mês sem lançamento manual segue com o agregado, que é o caso comum.
    */
+  /*
+   * A QUAL fatura um pagamento se refere: a do vencimento mais próximo da
+   * data em que o dinheiro saiu, para frente ou para trás.
+   *
+   * O mês do calendário não serve, e é o que torna esta função necessária.
+   * Pagar em 05/01 a fatura de 24/12 — atraso de onze dias, que já aconteceu
+   * duas vezes aqui — marcaria JANEIRO como pago à mão: a fatura de dezembro
+   * voltaria a ser contada junto com o pagamento, e a de janeiro sumiria da
+   * projeção. Pelo vencimento mais próximo, 05/01 casa com 24/12 (12 dias)
+   * e não com 24/01 (19), e 22/12 casa com 24/12 (2 dias) e não com 24/11.
+   */
+  const diasEntre = (a, b) => Math.abs(parse(a) - parse(b)) / 864e5;
+  const faturaDoPagamento = dataISO => {
+    const base = dataISO.slice(0, 8) + pad(FATURA_DIA);
+    let melhor = base, dist = diasEntre(dataISO, base);
+    for (const n of [-1, 1]) {
+      const cand = addMonths(base, n, FATURA_DIA), d = diasEntre(dataISO, cand);
+      if (d < dist) { melhor = cand; dist = d; }
+    }
+    return melhor.slice(0, 7);
+  };
   const mesesPagosAMao = S => {
     const m = {};
-    for (const t of S.tx) if (ehPagamentoFatura(t)) m[t.data.slice(0, 7)] = true;
+    for (const t of S.tx) if (ehPagamentoFatura(t)) m[faturaDoPagamento(t.data)] = true;
     return m;
   };
   /* O descartado continua aparecendo na lista, com selo: é assim que se vê
