@@ -31,19 +31,44 @@ async function lePluggyTx(supabase, uid) {
 }
 
 /*
- * Devolve `{ S, pluggyTx }` pronto para o `core.js`, ou `null` quando não há
- * estado gravado. `null` e não um estado vazio: sem saldo inicial nem
- * lançamento manual, qualquer conta seria inventada, e é melhor o chamador
- * dizer que não há o que resumir do que publicar um número sem lastro.
+ * O extrato da conta corrente, só dos últimos dias — ele serve à conferência
+ * do briefing, não ao histórico, então não há por que paginar anos. A tabela
+ * é outra de propósito: ver o comentário em `api/_pluggy.js`.
+ *
+ * Falha aqui não derruba o briefing. O extrato é melhoria; o resumo do dia
+ * existia antes dele e continua valendo sem ele. Ficar sem briefing porque a
+ * conferência quebrou seria trocar o essencial pelo acessório.
  */
-async function leEstado(supabase, uid) {
+async function leExtrato(supabase, uid, desdeISO) {
+  try {
+    const { data, error } = await supabase.from("pluggy_extrato")
+      .select("transaction_id,date,description,amount_cents,tipo")
+      .eq("user_id", uid).gte("date", desdeISO).order("date");
+    if (error) throw error;
+    return (data || []).map(Core.mapExtratoLinha);
+  } catch (e) {
+    console.log("extrato indisponível:", e && e.message);
+    return [];
+  }
+}
+
+/*
+ * Devolve `{ S, pluggyTx, extrato }` pronto para o `core.js`, ou `null`
+ * quando não há estado gravado. `null` e não um estado vazio: sem saldo
+ * inicial nem lançamento manual, qualquer conta seria inventada, e é melhor
+ * o chamador dizer que não há o que resumir do que publicar um número sem
+ * lastro.
+ */
+async function leEstado(supabase, uid, hojeISO) {
   const { data: linha, error } = await supabase.from("app_state")
     .select("data").eq("user_id", uid).maybeSingle();
   if (error) throw error;
   if (!linha || !linha.data) return null;
+  const desde = Core.addDays(hojeISO || Core.todayISO(), -30);
   return {
     S: linha.data,
-    pluggyTx: Core.dedupPendentes((await lePluggyTx(supabase, uid)).map(Core.mapPluggyRow))
+    pluggyTx: Core.dedupPendentes((await lePluggyTx(supabase, uid)).map(Core.mapPluggyRow)),
+    extrato: await leExtrato(supabase, uid, desde)
   };
 }
 

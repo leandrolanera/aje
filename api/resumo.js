@@ -55,11 +55,11 @@ module.exports = async (req, res) => {
 
   try {
     const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
-    const estado = await leEstado(supabase, process.env.AJE_USER_ID);
+    const estado = await leEstado(supabase, process.env.AJE_USER_ID, hojeDe(req));
     /* Sem estado gravado não há o que resumir — ver o porquê em _estado.js. */
     if (!estado) return res.status(200).json({ vazio: true, texto: "" });
 
-    const r = Core.resumoDiario(estado.S, estado.pluggyTx, hojeDe(req));
+    const r = Core.resumoDiario(estado.S, estado.pluggyTx, hojeDe(req), estado.extrato);
     /* O texto vai pronto para o Telegram: assim o Esu não precisa saber
        formatar dinheiro em pt-BR nem conhecer as regras de fatura. */
     return res.status(200).json(Object.assign({ texto: Core.resumoTexto(r) }, r));

@@ -277,7 +277,7 @@ test("syncItem grava com upsert idempotente por transaction_id", async () => {
   assert.equal(chamadas[0].tabela, "pluggy_tx");
   assert.equal(chamadas[0].opcoes.onConflict, "transaction_id",
     "precisa ser 'do update': transação PENDING muda de valor/status até confirmar");
-  assert.deepEqual(r, { accounts: 1, transactions: 1 });
+  assert.deepEqual(r, { accounts: 1, transactions: 1, contas: 0, extrato: 0 });
 });
 
 test("syncItem não chama o banco quando não há transação", async () => {
@@ -287,7 +287,52 @@ test("syncItem não chama o banco quando não há transação", async () => {
   const { createClient } = require("@supabase/supabase-js");
   const r = await lib.syncItem(createClient());
   assert.equal(chamadas.length, 0);
-  assert.deepEqual(r, { accounts: 1, transactions: 0 });
+  assert.deepEqual(r, { accounts: 1, transactions: 0, contas: 0, extrato: 0 });
+});
+
+test("a conta corrente vai para `pluggy_extrato`, nunca para `pluggy_tx`", async () => {
+  /* As duas tabelas existem separadas justamente para este risco: uma linha
+     de conta corrente dentro de `pluggy_tx` viraria compra de cartão, e o
+     `pluggyBillEntries` varre para dentro de uma fatura tudo que não tem
+     metadado de cartão. Seria silencioso e caro. */
+  const chamadas = instalaSupabaseFalso();
+  instalaFetch({
+    accounts: { ok: true, json: async () => ({ results: [
+      { id: "c1", type: "CREDIT" },
+      { id: "b1", type: "BANK", subtype: "CHECKING_ACCOUNT" }
+    ] }) },
+    pages: [{ results: [{ id: "x", type: "DEBIT", amount: 1, date: "2026-10-05", description: "Pix" }], next: null }]
+  });
+  const { lib } = carrega();
+  const { createClient } = require("@supabase/supabase-js");
+  const r = await lib.syncItem(createClient());
+
+  const porTabela = {};
+  for (const c of chamadas) porTabela[c.tabela] = (porTabela[c.tabela] || []).concat(c.linhas);
+  assert.deepEqual(Object.keys(porTabela).sort(), ["pluggy_extrato", "pluggy_tx"]);
+  assert.equal(porTabela.pluggy_tx[0].account_id, "c1");
+  assert.equal(porTabela.pluggy_extrato[0].account_id, "b1");
+  assert.deepEqual(r, { accounts: 1, transactions: 1, contas: 1, extrato: 1 },
+    "os dois números vão separados: juntos, uma das sincronizações podia falhar calada");
+});
+
+test("a linha do extrato não carrega metadado de cartão", async () => {
+  /* Sem `bill_id` nem parcela: se um dia alguém apontar a leitura da fatura
+     para esta tabela, é melhor que falte dado a que exista dado plausível. */
+  const chamadas = instalaSupabaseFalso();
+  instalaFetch({
+    accounts: { ok: true, json: async () => ({ results: [{ id: "b1", type: "BANK" }] }) },
+    pages: [{ results: [{ id: "p1", type: "DEBIT", amount: 66, date: "2026-12-08",
+      description: "Pix enviado", category: "Transfer - PIX" }], next: null }]
+  });
+  const { lib } = carrega();
+  const { createClient } = require("@supabase/supabase-js");
+  await lib.syncItem(createClient());
+  const l = chamadas.find(c => c.tabela === "pluggy_extrato").linhas[0];
+  assert.equal(l.amount_cents, 6600);
+  assert.equal(l.tipo, "d");
+  assert.equal(l.description, "Pix enviado");
+  assert.ok(!("bill_id" in l) && !("installment_number" in l), "nada de cartão aqui");
 });
 
 test("syncItem percorre todas as contas de crédito do item", async () => {
@@ -333,7 +378,7 @@ test("pluggy-sync roda o sync com a chave certa", async () => {
   const res = mkRes();
   await sync({ query: { key: "s3cr3t" } }, res);
   assert.equal(res.code, 200);
-  assert.deepEqual(res.body, { accounts: 1, transactions: 1 });
+  assert.deepEqual(res.body, { accounts: 1, transactions: 1, contas: 0, extrato: 0 });
 });
 
 test("pluggy-sync aceita o Bearer do cron do Vercel", async () => {
@@ -347,7 +392,7 @@ test("pluggy-sync aceita o Bearer do cron do Vercel", async () => {
   const res = mkRes();
   await sync({ query: {}, headers: { authorization: "Bearer s3gr3d0-do-cron" } }, res);
   assert.equal(res.code, 200);
-  assert.deepEqual(res.body, { accounts: 1, transactions: 1 });
+  assert.deepEqual(res.body, { accounts: 1, transactions: 1, contas: 0, extrato: 0 });
 });
 
 test("pluggy-sync recusa Bearer que não é do cron nem sessão válida", async () => {
@@ -424,7 +469,7 @@ test("webhook sincroniza nos eventos relevantes", async () => {
     const res = mkRes();
     await hook({ method: "POST", headers: { "x-webhook-secret": "wh00k" }, body: { event } }, res);
     assert.equal(res.code, 200, event);
-    assert.deepEqual(res.body, { accounts: 1, transactions: 1 }, event);
+    assert.deepEqual(res.body, { accounts: 1, transactions: 1, contas: 0, extrato: 0 }, event);
   }
 });
 
@@ -439,7 +484,7 @@ test("corpo malformado não impede o sync: o payload é só gatilho", async () =
     get body() { throw new Error("JSON malformado"); }
   }, res);
   assert.equal(res.code, 200);
-  assert.deepEqual(res.body, { accounts: 1, transactions: 1 });
+  assert.deepEqual(res.body, { accounts: 1, transactions: 1, contas: 0, extrato: 0 });
 });
 
 test("webhook nunca usa dado vindo do corpo como transação", async () => {
@@ -455,4 +500,32 @@ test("webhook nunca usa dado vindo do corpo como transação", async () => {
   assert.equal(res.code, 200);
   const ids = chamadas[0].linhas.map(l => l.transaction_id);
   assert.deepEqual(ids, ["real"], "só o que veio da API da Pluggy");
+});
+
+test("extrato quebrado não derruba a sincronização da fatura", async () => {
+  /* A fatura sustenta saldo, projeção e contador; a conferência é melhoria.
+     Implantar antes de criar `pluggy_extrato` não pode quebrar o que já
+     funciona. */
+  instalaSupabaseFalso();
+  require.cache[require.resolve("@supabase/supabase-js", { paths: [path.dirname(LIB)] })].exports = {
+    createClient: () => ({
+      auth: { getUser: async () => ({ data: null, error: new Error("x") }) },
+      from: tabela => ({
+        upsert: async () => tabela === "pluggy_extrato"
+          ? { error: new Error('relation "pluggy_extrato" does not exist') }
+          : { error: null }
+      })
+    })
+  };
+  instalaFetch({
+    accounts: { ok: true, json: async () => ({ results: [
+      { id: "c1", type: "CREDIT" }, { id: "b1", type: "BANK" }] }) },
+    pages: [{ results: [{ id: "a", type: "DEBIT", amount: 1, date: "2026-10-05", description: "X" }], next: null }]
+  });
+  const { lib } = carrega();
+  const { createClient } = require("@supabase/supabase-js");
+  const r = await lib.syncItem(createClient());
+  assert.equal(r.transactions, 1, "a fatura sincronizou");
+  assert.equal(r.extrato, 0);
+  assert.match(r.erroExtrato, /pluggy_extrato/, "e o erro vai no retorno, não calado");
 });

@@ -554,6 +554,62 @@ var Core = (function () {
     });
   }
 
+  /* ---------- conferência com o extrato ---------- */
+
+  /*
+   * O extrato da conta corrente NÃO é razão.
+   *
+   * Ele não entra em saldo, fatura, projeção nem contador — serve a uma
+   * pergunta só: saiu dinheiro da conta que não está lançado no app? Metade
+   * do consumo sai por pix e débito, e só existe no app se ele digitar; o
+   * que escapa só aparecia na conferência de domingo, com o extrato na mão.
+   *
+   * O razão continua sendo o que ele lança. Isto aqui é o alarme de que o
+   * razão ficou incompleto — não uma segunda fonte de verdade que disputa
+   * com a primeira.
+   */
+  const mapExtratoLinha = row => ({
+    id: "ex-" + row.transaction_id, data: row.date, desc: row.description,
+    valor: Math.abs(row.amount_cents), tipo: row.tipo
+  });
+
+  /*
+   * Casa por VALOR e data próxima, nunca por descrição: o banco diz
+   * "Pix enviado - FULANO DE TAL" onde ele escreveu "Weed". Valor em
+   * centavos é exato e é o que não muda entre as duas fontes.
+   *
+   * A tolerância de dias existe porque ele lança no fim de semana o que
+   * gastou na sexta. Três dias cobre isso sem inventar casamento: para dois
+   * gastos diferentes se confundirem seria preciso valor idêntico ao centavo
+   * dentro da mesma janela — e aí o aviso errado custa pouco, enquanto o
+   * aviso que não veio custa um gasto invisível.
+   *
+   * Cada lançamento casa com um débito só. Sem isso, dois pix de R$ 50 na
+   * mesma semana seriam ambos "já lançados" por causa de um único R$ 50
+   * digitado.
+   */
+  const TOLERANCIA_DIAS = 3;
+  function naoLancados(S, extrato, de, ate) {
+    const saidas = (extrato || [])
+      .filter(e => e.tipo === "d" && e.data >= de && e.data <= ate)
+      .sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
+    /* Lançamento de cartão não aparece no extrato da conta: a fatura sai
+       inteira, de uma vez, no dia do pagamento. */
+    const candidatos = S.tx.filter(t => t.tipo === "d" && !t.imported
+      && CONTAS_CARTAO.indexOf(t.conta) < 0);
+    const usado = candidatos.map(() => false);
+    const falta = [];
+    for (const e of saidas) {
+      let achou = -1;
+      for (let i = 0; i < candidatos.length; i++) {
+        if (usado[i] || candidatos[i].valor !== e.valor) continue;
+        if (diasEntre(candidatos[i].data, e.data) <= TOLERANCIA_DIAS) { achou = i; break; }
+      }
+      if (achou >= 0) usado[achou] = true; else falta.push(e);
+    }
+    return falta;
+  }
+
   /* ---------- resumo diário ---------- */
 
   /*
@@ -572,7 +628,7 @@ var Core = (function () {
    * restante" o número liberaria de uma vez o buffer que tem de durar o mês
    * inteiro.
    */
-  function resumoDiario(S, pluggyTx, hojeISO) {
+  function resumoDiario(S, pluggyTx, hojeISO, extrato) {
     const hoje = hojeISO || todayISO();
     const ontem = addDays(hoje, -1);
 
@@ -681,6 +737,10 @@ var Core = (function () {
 
     return {
       hoje, ontem, gastos, itens, ultimos, foraDoTeto,
+      /* Sete dias e não trinta: é a janela que ele consegue reconstruir de
+         memória. Mais que isso vira arqueologia, e aviso que não dá para
+         resolver hoje é aviso que se aprende a ignorar. */
+      naoLancados: naoLancados(S, extrato, addDays(hoje, -7), hoje),
       menorSaldo: menor.proj,
       menorSaldoEm: menor.key,
       saldoFimDoMes: ser.days[ser.n - 1].proj,
@@ -812,6 +872,23 @@ var Core = (function () {
       linhas.push("Menor saldo previsto: " + money(r.menorSaldo) + " em " +
         ddmm(r.menorSaldoEm) + ".");
     }
+
+    /*
+     * A conferência fecha a mensagem, e não abre, de propósito: ela fala do
+     * passado e as linhas acima falam do que ainda dá para decidir hoje.
+     *
+     * Três itens no máximo. A lista existe para ser resolvida numa sentada;
+     * dez linhas de pendência viram parede e ninguém lança nenhuma.
+     */
+    const falta = r.naoLancados || [];
+    if (falta.length) {
+      linhas.push("");
+      linhas.push("Saiu da conta e não está lançado:");
+      for (const e of falta.slice(0, 3)) {
+        linhas.push("• " + ddmm(e.data) + " — " + e.desc + " " + money(e.valor));
+      }
+      if (falta.length > 3) linhas.push("E mais " + (falta.length - 3) + ".");
+    }
     return linhas.join("\n");
   }
 
@@ -823,6 +900,7 @@ var Core = (function () {
     substituidas, allTx, txs,
     opening, balanceBefore, realNow, monthSeries,
     CONTAS_CARTAO, ehConsumo, ehContaFixa, ehServicoDeDivida,
+    mapExtratoLinha, naoLancados,
     semanaDe, gastoNoPeriodo, gastoDaSemana,
     fechamentoSemana,
     resumoDiario, resumoTexto
