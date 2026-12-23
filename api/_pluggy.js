@@ -60,12 +60,20 @@ async function pluggyGet(path) {
    credenciais do servidor: elas ficam aqui, e a resposta aparece em
    `vercel logs`. Vai só tipo, subtipo e nome — nem id, nem saldo, nem
    número: o suficiente pra pergunta e nada que valha vazar. */
-async function fetchCreditAccounts(itemId) {
+async function fetchAccounts(itemId) {
   const { results } = await pluggyGet("/accounts?itemId=" + encodeURIComponent(itemId));
   const todas = results || [];
   console.log("pluggy-contas:", JSON.stringify(
     todas.map(a => ({ type: a.type, subtype: a.subtype, name: a.name }))));
-  return todas.filter(a => a.type === "CREDIT");
+  return {
+    credito: todas.filter(a => a.type === "CREDIT"),
+    banco: todas.filter(a => a.type === "BANK")
+  };
+}
+/* Mantida porque é a superfície que os testes exercitam para o caminho do
+   cartão, onde está toda a lógica de fatura. */
+async function fetchCreditAccounts(itemId) {
+  return (await fetchAccounts(itemId)).credito;
 }
 
 /* Todas as transações da conta, incluindo as parcelas futuras (a Pluggy as
@@ -125,11 +133,45 @@ function mapTransaction(t, itemId, accountId) {
 /* Upsert idempotente por transaction_id — "do update", não "do nothing",
    porque transações PENDING mudam de valor/status/billId até serem POSTED
    (ver PLUGGY.md). */
-async function upsertRows(supabase, rows) {
+async function upsertRows(supabase, rows, tabela) {
   if (!rows.length) return { count: 0 };
-  const { error } = await supabase.from("pluggy_tx").upsert(rows, { onConflict: "transaction_id" });
+  const { error } = await supabase.from(tabela || "pluggy_tx")
+    .upsert(rows, { onConflict: "transaction_id" });
   if (error) throw error;
   return { count: rows.length };
+}
+
+/*
+ * O EXTRATO da conta corrente — e ele mora numa tabela separada de propósito.
+ *
+ * Não é razão: o `core.js` não o lê, não entra em saldo, fatura, projeção
+ * nem contador. Serve a uma pergunta só: "saiu dinheiro da conta que não está
+ * lançado no app?". É o que troca a conferência de domingo com o extrato na
+ * mão por um aviso no briefing.
+ *
+ * Tabela separada e não uma coluna em `pluggy_tx` porque a diferença tem de
+ * ser impossível de ignorar por engano. Com uma coluna, bastaria UMA consulta
+ * esquecer o filtro para um pix virar compra de cartão dentro de uma fatura —
+ * e o `pluggyBillEntries` varre justamente o que não tem metadado de cartão.
+ * Esse erro custaria caro e seria silencioso; com duas tabelas ele não tem
+ * como acontecer.
+ */
+function mapExtratoRow(t, itemId, accountId) {
+  const signedCents = Math.round(t.amount * 100) * PLUGGY_AMOUNT_SIGN;
+  const tipo = t.type === "DEBIT" ? "d" : t.type === "CREDIT" ? "r" : (signedCents < 0 ? "d" : "r");
+  return {
+    transaction_id: t.id,
+    user_id: process.env.AJE_USER_ID,
+    item_id: itemId,
+    account_id: accountId,
+    date: localDate(t.date),
+    description: t.description || t.descriptionRaw || "Conta corrente",
+    amount_cents: Math.abs(signedCents),
+    tipo,
+    status: t.status || "PENDING",
+    category_pluggy: t.category || null,
+    raw: t
+  };
 }
 
 /* Ponto de entrada único usado tanto pelo webhook quanto pelo sync manual:
@@ -140,15 +182,40 @@ async function upsertRows(supabase, rows) {
    faturas, que devolveu 403 (produto fora do tier gratuito do Meu Pluggy). */
 async function syncItem(supabase) {
   const itemId = process.env.PLUGGY_ITEM_ID;
-  const accounts = await fetchCreditAccounts(itemId);
+  const { credito, banco } = await fetchAccounts(itemId);
   let total = 0;
-  for (const acc of accounts) {
+  for (const acc of credito) {
     const txs = await fetchRecentTransactions(acc.id);
     const rows = txs.map(t => mapTransaction(t, itemId, acc.id));
     const { count } = await upsertRows(supabase, rows);
     total += count;
   }
-  return { accounts: accounts.length, transactions: total };
+  /*
+   * O extrato vai para a outra tabela e é contado à parte: misturar os dois
+   * números esconderia uma das duas sincronizações falhando.
+   *
+   * E falha dele não derruba a do cartão. A fatura é o que sustenta saldo,
+   * projeção e contador; a conferência é melhoria. Sem este try, implantar
+   * antes de criar `pluggy_extrato` quebraria a sincronização que já
+   * funciona — trocar o essencial pelo acessório na primeira subida.
+   */
+  let extrato = 0, erroExtrato = null;
+  try {
+    for (const acc of banco) {
+      const txs = await fetchRecentTransactions(acc.id);
+      const rows = txs.map(t => mapExtratoRow(t, itemId, acc.id));
+      const { count } = await upsertRows(supabase, rows, "pluggy_extrato");
+      extrato += count;
+    }
+  } catch (e) {
+    erroExtrato = (e && e.message) || String(e);
+    console.log("extrato falhou (fatura seguiu normal):", erroExtrato);
+  }
+  const r = { accounts: credito.length, transactions: total,
+    contas: banco.length, extrato };
+  if (erroExtrato) r.erroExtrato = erroExtrato;
+  return r;
 }
 
-module.exports = { getApiKey, fetchCreditAccounts, fetchRecentTransactions, syncItem };
+module.exports = { getApiKey, fetchAccounts, fetchCreditAccounts,
+  fetchRecentTransactions, syncItem };

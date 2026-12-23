@@ -65,13 +65,13 @@ module.exports = async (req, res) => {
 
   try {
     const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
-    const estado = await leEstado(supabase, process.env.AJE_USER_ID);
+    const hoje = hojeEmBrasilia();
+    const estado = await leEstado(supabase, process.env.AJE_USER_ID, hoje);
     /* Sem estado gravado não há o que resumir, e mandar mensagem vazia seria
        ruído diário. Devolve 200: não é erro, é não ter assunto. */
     if (!estado) return res.status(200).json({ vazio: true, enviado: false });
 
-    const hoje = hojeEmBrasilia();
-    const r = Core.resumoDiario(estado.S, estado.pluggyTx, hoje);
+    const r = Core.resumoDiario(estado.S, estado.pluggyTx, hoje, estado.extrato);
     const texto = "AJÉ — " + hoje.slice(8, 10) + "/" + hoje.slice(5, 7)
       + "\n\n" + Core.resumoTexto(r);
     await mandaTelegram(texto);

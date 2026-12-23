@@ -75,6 +75,48 @@ alter publication supabase_realtime add table public.pluggy_tx;
 É uma tabela separada do `app_state` de propósito — ver "Como funciona"
 abaixo.
 
+### A tabela do extrato (conta corrente)
+
+Só é necessária se a conta corrente estiver no consentimento — o log
+`pluggy-contas` do sync diz quais contas o item traz. Sem ela, o sync da
+fatura continua normal: a falha do extrato é isolada e sai no retorno como
+`erroExtrato`.
+
+```sql
+create table public.pluggy_extrato (
+  transaction_id  uuid primary key,
+  user_id         uuid not null references auth.users(id) on delete cascade,
+  item_id         uuid not null,
+  account_id      uuid not null,
+  date            date not null,
+  description     text not null,
+  amount_cents    bigint not null,
+  tipo            text not null check (tipo in ('r','d')),
+  status          text not null check (status in ('PENDING','POSTED')),
+  category_pluggy text,
+  raw             jsonb not null,
+  updated_at      timestamptz not null default now()
+);
+
+create index pluggy_extrato_user_date on public.pluggy_extrato (user_id, date);
+
+alter table public.pluggy_extrato enable row level security;
+
+create policy "cada um só lê a própria linha"
+  on public.pluggy_extrato for select
+  using (auth.uid() = user_id);
+```
+
+**Separada de `pluggy_tx` de propósito.** O extrato NÃO é razão: não entra em
+saldo, fatura, projeção nem contador. Com uma coluna de tipo na mesma tabela,
+bastaria UMA consulta esquecer o filtro para um pix virar compra de cartão
+dentro de uma fatura — e `pluggyBillEntries` varre justamente o que não tem
+metadado de cartão. Com duas tabelas, esse erro não tem como acontecer.
+
+O que ele faz é uma coisa só: o briefing fecha com "saiu da conta e não está
+lançado", comparando por valor e data próxima (±3 dias, nunca por descrição —
+o banco diz "Pix enviado - FULANO" onde você escreveu "Weed").
+
 ## 4. Configurar as variáveis de ambiente no Vercel
 
 Em **Project Settings → Environment Variables**, crie:
